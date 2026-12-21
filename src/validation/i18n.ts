@@ -27,6 +27,12 @@ export interface ValidationError {
 
 export type ValidationResult = ValidationOk | ValidationError;
 
+export interface PlaceholderAutoFix {
+  fixedValue: string;
+  fromToken: string;
+  toToken: string;
+}
+
 export function extractPlaceholders(text: string): string[] {
   const found = new Set<string>();
   for (const match of text.matchAll(PLACEHOLDER_RE)) {
@@ -78,7 +84,6 @@ export function validateSuggestion(
   }
 
   if (missing.length > 0 || extra.length > 0) {
-    // Detect non-ASCII or renamed `{tokens}` such as `{nome}` instead of `{name}`.
     const braceTokens = new Set<string>();
     for (const m of normalized.matchAll(ANY_BRACE_TOKEN_RE)) {
       if (m[1]) {
@@ -99,4 +104,47 @@ export function validateSuggestion(
   }
 
   return { ok: true, normalized };
+}
+
+/**
+ * When a contributor translated a single `{placeholder}` name (e.g. `{name}` -> `{nome}`
+ * or `{título}`), compute an unambiguous 1-click auto-fix candidate and re-validate it.
+ */
+export function computeSinglePlaceholderAutoFix(
+  rawValue: string,
+  enValue: string,
+  currentValue: string,
+): PlaceholderAutoFix | null {
+  const expected = new Set(extractPlaceholders(enValue));
+  const actual = new Set(extractPlaceholders(rawValue));
+
+  const missing = Array.from(expected).filter((t) => !actual.has(t));
+  if (missing.length !== 1) {
+    return null;
+  }
+
+  const unknownBraced = new Set<string>();
+  for (const match of rawValue.matchAll(ANY_BRACE_TOKEN_RE)) {
+    const token = match[1];
+    if (token && !expected.has(token)) {
+      unknownBraced.add(token);
+    }
+  }
+  if (unknownBraced.size !== 1) {
+    return null;
+  }
+
+  const fromToken = Array.from(unknownBraced)[0]!;
+  const toToken = missing[0]!;
+  const candidate = rawValue.replaceAll(`{${fromToken}}`, `{${toToken}}`);
+  const recheck = validateSuggestion(candidate, enValue, currentValue);
+  if (!recheck.ok) {
+    return null;
+  }
+
+  return {
+    fixedValue: recheck.normalized,
+    fromToken,
+    toToken,
+  };
 }

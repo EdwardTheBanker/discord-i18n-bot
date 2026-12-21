@@ -45,6 +45,10 @@ function pendingIndexKey(locale: LocaleCode): string {
   return `pending_index:${locale}`;
 }
 
+function stickyPanelKey(channelId: string): string {
+  return `sticky_panel:${channelId}`;
+}
+
 export function clearMemoryCache(): void {
   memoryCache.clear();
 }
@@ -134,6 +138,21 @@ export async function putDraft(env: Env, draftId: string, draft: DraftRecord): P
 export async function getDraft(env: Env, draftId: string): Promise<DraftRecord | null> {
   const raw = await env.I18N_KV.get(draftKey(draftId), "json");
   return (raw as DraftRecord | null) ?? null;
+}
+
+export async function getStickyPanelMessageId(
+  env: Env,
+  channelId: string,
+): Promise<string | null> {
+  return env.I18N_KV.get(stickyPanelKey(channelId));
+}
+
+export async function setStickyPanelMessageId(
+  env: Env,
+  channelId: string,
+  messageId: string,
+): Promise<void> {
+  await env.I18N_KV.put(stickyPanelKey(channelId), messageId);
 }
 
 export async function checkAndSetCooldown(env: Env, userId: string): Promise<number> {

@@ -11,6 +11,8 @@ GITHUB_REPO = "irori-app/irori"
 COOLDOWN_SECONDS = "30"
 # Default #translations channel ID where review cards and merge notices are posted
 DISCORD_DEFAULT_CHANNEL_ID = "1577768174143803463"
+# Ideas channel ID suggested when a contributor's language isn't supported yet
+IDEAS_CHANNEL_ID = "1577768136365838387"
 # Comma-separated Discord role IDs allowed to approve/reject any language
 REVIEWER_ROLE_IDS = "1577767215175041076,1577767537683341556"
 # Optional JSON map of locale -> Discord channel/thread ID, e.g. {"pt_BR":"1234567890"}

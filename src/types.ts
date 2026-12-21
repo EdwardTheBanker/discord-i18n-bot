@@ -87,6 +87,8 @@ export interface DraftRecord {
   reason: string;
   authorId: string;
   createdAt: string;
+  autoFixedValue?: string;
+  autoFixedToToken?: string;
 }
 
 export interface ApplyResultPayload {
@@ -122,6 +124,7 @@ export interface Env {
   GITHUB_REPO: string;
   COOLDOWN_SECONDS?: string;
   DISCORD_DEFAULT_CHANNEL_ID?: string;
+  IDEAS_CHANNEL_ID?: string;
   REVIEWER_ROLE_IDS?: string;
   LOCALE_CHANNEL_MAP?: string;
   LOCALE_REVIEWER_ROLE_MAP?: string;
@@ -147,10 +150,19 @@ export interface DiscordOption {
   focused?: boolean;
 }
 
+export interface DiscordModalInnerComponent {
+  type: number;
+  custom_id?: string;
+  value?: string;
+  values?: string[];
+}
+
 export interface DiscordModalComponent {
   type: number;
   custom_id?: string;
   value?: string;
+  values?: string[];
+  component?: DiscordModalInnerComponent;
   components?: DiscordModalComponent[];
 }
 
@@ -219,13 +231,14 @@ export interface DiscordStringSelect {
   options: DiscordSelectOption[];
   min_values?: number;
   max_values?: number;
+  required?: boolean;
 }
 
 export interface DiscordTextInput {
   type: 4;
   custom_id: string;
   style: 1 | 2;
-  label: string;
+  label?: string;
   min_length?: number;
   max_length?: number;
   required?: boolean;
@@ -233,10 +246,27 @@ export interface DiscordTextInput {
   placeholder?: string;
 }
 
+export interface DiscordTextDisplay {
+  type: 10;
+  content: string;
+}
+
+export interface DiscordModalLabel {
+  type: 18;
+  label: string;
+  description?: string;
+  component: DiscordTextInput | DiscordStringSelect;
+}
+
 export interface DiscordActionRow {
   type: 1;
   components: Array<DiscordButton | DiscordStringSelect | DiscordTextInput>;
 }
+
+export type DiscordModalTopComponent =
+  | DiscordActionRow
+  | DiscordTextDisplay
+  | DiscordModalLabel;
 
 export interface DiscordMessagePayload {
   content?: string;
@@ -254,5 +284,5 @@ export interface DiscordInteractionResponse {
   data?:
     | DiscordMessagePayload
     | { choices: Array<{ name: string; value: string }> }
-    | { custom_id: string; title: string; components: DiscordActionRow[] };
+    | { custom_id: string; title: string; components: DiscordModalTopComponent[] };
 }

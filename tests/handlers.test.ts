@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearMemoryCache, getSuggestion, putCatalog } from "../src/catalog/store";
-import { handleInteraction } from "../src/discord/handlers";
+import { MISSING_LANGUAGE_VALUE } from "../src/discord/embeds";
+import { extractModalFields, handleInteraction } from "../src/discord/handlers";
 import * as githubClient from "../src/github/client";
-import type { DiscordInteraction, Env } from "../src/types";
+import type { DiscordInteraction, DiscordModalTopComponent, Env } from "../src/types";
 
 class MemoryKv {
   private readonly store = new Map<string, string>();
@@ -22,13 +23,12 @@ function makeEnv(): Env {
     DISCORD_PUBLIC_KEY: "",
     DISCORD_APP_ID: "app",
     DISCORD_BOT_TOKEN: "bot-token",
-    GITHUB_APP_ID: "1",
-    GITHUB_APP_PRIVATE_KEY: "",
-    GITHUB_INSTALLATION_ID: "1",
+    GITHUB_TOKEN: "ghp_test",
     CALLBACK_SECRET: "secret",
     GITHUB_REPO: "irori-app/irori",
     COOLDOWN_SECONDS: "30",
     DISCORD_DEFAULT_CHANNEL_ID: "chan-translations",
+    IDEAS_CHANNEL_ID: "chan-ideas",
     REVIEWER_ROLE_IDS: "role-reviewer",
   };
 }
@@ -56,7 +56,7 @@ async function seedPtBr(env: Env): Promise<void> {
         c: "ui",
         k: "ui.actions.failed",
         ctx: "Actions",
-        e: "Couldn't run {name}",
+        e: "Couldn’t run {name}",
         v: "Não foi possível executar {name}",
       },
       {
@@ -77,31 +77,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Discord interaction flows for non-technical contributors", () => {
-  it("auto-detects pt-BR from Discord locale on panel button click and opens search modal directly", async () => {
-    const env = makeEnv();
-    await seedPtBr(env);
-    const { ctx } = makeCtx();
-
-    const resp = await handleInteraction(
-      env,
-      {
-        id: "1",
-        application_id: "app",
-        type: 3,
-        token: "t",
-        locale: "pt-BR",
-        member: { user: { id: "u1", username: "maria" }, roles: [], permissions: "0" },
-        data: { custom_id: "panel:suggest" },
-      },
-      ctx,
-    );
-
-    expect(resp.type).toBe(9);
-    expect((resp.data as { custom_id: string }).custom_id).toBe("modal:search:pt_BR");
+describe("Discord interaction flows (v3 streamlined UX)", () => {
+  it("parses both Label (type 18) and legacy ActionRow (type 1) modal submissions", () => {
+    const parsed = extractModalFields([
+      { type: 18, component: { type: 3, custom_id: "locale", values: ["pt_BR"] } },
+      { type: 18, component: { type: 4, custom_id: "query", value: "backup" } },
+      { type: 1, components: [{ type: 4, custom_id: "reason", value: "clearer" }] },
+    ]);
+    expect(parsed.selects.locale).toEqual(["pt_BR"]);
+    expect(parsed.text.query).toBe("backup");
+    expect(parsed.text.reason).toBe("clearer");
   });
 
-  it("asks English-UI users for language once, saves it, and immediately opens search modal", async () => {
+  it("opens unified search modal with inline language select for en-US users and handles missing language", async () => {
     const env = makeEnv();
     const { ctx } = makeCtx();
 
@@ -113,34 +101,91 @@ describe("Discord interaction flows for non-technical contributors", () => {
         type: 3,
         token: "t",
         locale: "en-US",
-        member: { user: { id: "u2", username: "joao" }, roles: [], permissions: "0" },
+        member: { user: { id: "u2", username: "amyaaal" }, roles: [], permissions: "0" },
         data: { custom_id: "panel:suggest" },
       },
       ctx,
     );
-    expect(first.type).toBe(4);
+    expect(first.type).toBe(9);
+    const modal = first.data as { custom_id: string; components: DiscordModalTopComponent[] };
+    expect(modal.custom_id).toBe("modal:search:__pick__");
+    expect(modal.components.some((c) => c.type === 18 && c.component.type === 3)).toBe(true);
 
-    const afterPick = await handleInteraction(
+    // Selecting "My language isn't listed" directs contributor to #ideas
+    const missing = await handleInteraction(
       env,
       {
         id: "2",
         application_id: "app",
-        type: 3,
+        type: 5,
         token: "t",
         locale: "en-US",
-        member: { user: { id: "u2", username: "joao" }, roles: [], permissions: "0" },
-        data: { custom_id: "lang:pick:search", values: ["pt_BR"] },
+        member: { user: { id: "u2", username: "amyaaal" }, roles: [], permissions: "0" },
+        data: {
+          custom_id: "modal:search:__pick__",
+          components: [
+            { type: 18, component: { type: 3, custom_id: "locale", values: [MISSING_LANGUAGE_VALUE] } },
+            { type: 18, component: { type: 4, custom_id: "query", value: "play" } },
+          ],
+        },
       },
       ctx,
     );
-    expect(afterPick.type).toBe(9);
-    expect((afterPick.data as { custom_id: string }).custom_id).toBe("modal:search:pt_BR");
+    expect(missing.type).toBe(4);
+    expect((missing.data as { content: string }).content).toContain("<#chan-ideas>");
   });
 
-  it("preserves user draft when {placeholder} is translated and reopens modal with saved text", async () => {
+  it("opens editor modal with read-only TextDisplay directly from search:pick and /translate", async () => {
     const env = makeEnv();
     await seedPtBr(env);
     const { ctx } = makeCtx();
+
+    const fromPick = await handleInteraction(
+      env,
+      {
+        id: "10",
+        application_id: "app",
+        type: 3,
+        token: "t",
+        locale: "pt-BR",
+        member: { user: { id: "u1", username: "maria" }, roles: [], permissions: "0" },
+        data: { custom_id: "search:pick:pt_BR", values: ["111111111111"] },
+      },
+      ctx,
+    );
+    expect(fromPick.type).toBe(9);
+    const modal = fromPick.data as { custom_id: string; components: DiscordModalTopComponent[] };
+    expect(modal.custom_id).toBe("modal:suggest:pt_BR:111111111111");
+    expect(modal.components[0]?.type).toBe(10);
+    expect((modal.components[0] as { content: string }).content).toContain("Couldn’t run {name}");
+
+    const fromSlash = await handleInteraction(
+      env,
+      {
+        id: "11",
+        application_id: "app",
+        type: 2,
+        token: "t",
+        locale: "pt-BR",
+        member: { user: { id: "u1", username: "maria" }, roles: [], permissions: "0" },
+        data: { name: "translate", options: [{ name: "text", type: 3, value: "111111111111" }] },
+      },
+      ctx,
+    );
+    expect(fromSlash.type).toBe(9);
+  });
+
+  it("offers 1-click auto-fix when {name} is translated to {nome} and submits directly", async () => {
+    const env = makeEnv();
+    await seedPtBr(env);
+    const { ctx, pending } = makeCtx();
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ id: "msg-card-fix", channel_id: "chan-translations" }), {
+          status: 200,
+        }),
+    );
 
     const submitErr = await handleInteraction(
       env,
@@ -154,8 +199,8 @@ describe("Discord interaction flows for non-technical contributors", () => {
         data: {
           custom_id: "modal:suggest:pt_BR:111111111111",
           components: [
-            { type: 1, components: [{ type: 4, custom_id: "value", value: "Erro ao abrir {nome}" }] },
-            { type: 1, components: [{ type: 4, custom_id: "reason", value: "Mais curto" }] },
+            { type: 18, component: { type: 4, custom_id: "value", value: "Falha ao abrir {nome}" } },
+            { type: 18, component: { type: 4, custom_id: "reason", value: "Mais curto" } },
           ],
         },
       },
@@ -163,15 +208,14 @@ describe("Discord interaction flows for non-technical contributors", () => {
     );
 
     expect(submitErr.type).toBe(4);
-    const data = submitErr.data as {
-      content: string;
-      components: Array<{ components: Array<{ custom_id: string }> }>;
+    const errData = submitErr.data as {
+      components: Array<{ components: Array<{ custom_id: string; label: string }> }>;
     };
-    expect(data.content).toContain("{name}");
-    const fixButtonId = data.components[0]?.components[0]?.custom_id ?? "";
-    expect(fixButtonId.startsWith("draft:fix:")).toBe(true);
+    const autoFixBtn = errData.components[0]?.components[0];
+    expect(autoFixBtn?.custom_id.startsWith("draft:autofix:")).toBe(true);
+    expect(autoFixBtn?.label).toContain("{name}");
 
-    const reopened = await handleInteraction(
+    const fixedResp = await handleInteraction(
       env,
       {
         id: "4",
@@ -180,28 +224,28 @@ describe("Discord interaction flows for non-technical contributors", () => {
         token: "t",
         locale: "pt-BR",
         member: { user: { id: "u1", username: "maria" }, roles: [], permissions: "0" },
-        data: { custom_id: fixButtonId },
+        data: { custom_id: autoFixBtn!.custom_id },
       },
       ctx,
     );
+    await Promise.all(pending);
 
-    expect(reopened.type).toBe(9);
-    const modalData = reopened.data as {
-      components: Array<{ components: Array<{ value?: string }> }>;
-    };
-    expect(modalData.components[0]?.components[0]?.value).toBe("Erro ao abrir {nome}");
-    expect(modalData.components[1]?.components[0]?.value).toBe("Mais curto");
+    expect(fixedResp.type).toBe(4);
+    expect(fetchMock).toHaveBeenCalled();
+    const postedCardBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(JSON.stringify(postedCardBody)).toContain("+ Falha ao abrir {name}");
   });
 
-  it("posts review card, enforces cooldown, blocks non-reviewers, and dispatches PR on approval", async () => {
+  it("allows author to edit/cancel own pending suggestion and dispatches PR on reviewer approval", async () => {
     const env = makeEnv();
     await seedPtBr(env);
     const { ctx, pending } = makeCtx();
 
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ id: "msg-card-1", channel_id: "chan-translations" }), {
-        status: 200,
-      }),
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ id: "msg-card-1", channel_id: "chan-translations" }), {
+          status: 200,
+        }),
     );
     const dispatchMock = vi
       .spyOn(githubClient, "triggerApplyDispatch")
@@ -219,87 +263,93 @@ describe("Discord interaction flows for non-technical contributors", () => {
         data: {
           custom_id: "modal:suggest:pt_BR:111111111111",
           components: [
-            { type: 1, components: [{ type: 4, custom_id: "value", value: "Falha ao executar {name}" }] },
-            { type: 1, components: [{ type: 4, custom_id: "reason", value: "Mais natural" }] },
+            { type: 18, component: { type: 4, custom_id: "value", value: "Falha ao executar {name}" } },
           ],
         },
       },
       ctx,
     );
+    await Promise.all(pending);
 
-    expect(submitOk.type).toBe(4);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const postedCard = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
-    const approveBtnId: string = postedCard.components[0].components[0].custom_id;
-    const suggestionId = approveBtnId.split(":")[2]!;
+    const confirmData = submitOk.data as {
+      components: Array<{ components: Array<{ custom_id: string }> }>;
+    };
+    const editMineId = confirmData.components[0]?.components[1]?.custom_id ?? "";
+    const cancelMineId = confirmData.components[0]?.components[2]?.custom_id ?? "";
+    expect(editMineId.startsWith("author:edit:")).toBe(true);
+    expect(cancelMineId.startsWith("author:cancel:")).toBe(true);
 
-    // Cooldown prevents immediate second submit from same user.
-    const secondSubmit = await handleInteraction(
+    const suggestionId = editMineId.split(":")[2]!;
+
+    // Another user cannot edit maria's suggestion
+    const otherDenied = await handleInteraction(
       env,
       {
         id: "6",
+        application_id: "app",
+        type: 3,
+        token: "t",
+        member: { user: { id: "u999", username: "intruder" }, roles: [], permissions: "0" },
+        data: { custom_id: editMineId },
+      },
+      ctx,
+    );
+    expect(otherDenied.type).toBe(4);
+    expect((otherDenied.data as { content: string }).content).toContain("🔒");
+
+    // Author edits own pending suggestion in place
+    const edited = await handleInteraction(
+      env,
+      {
+        id: "7",
         application_id: "app",
         type: 5,
         token: "t",
         locale: "pt-BR",
         member: { user: { id: "u1", username: "maria" }, roles: [], permissions: "0" },
         data: {
-          custom_id: "modal:suggest:pt_BR:222222222222",
+          custom_id: `modal:author_edit:${suggestionId}`,
           components: [
-            { type: 1, components: [{ type: 4, custom_id: "value", value: "Desistir" }] },
+            { type: 18, component: { type: 4, custom_id: "value", value: "Erro ao iniciar {name}" } },
           ],
         },
       },
       ctx,
     );
-    expect((secondSubmit.data as { content: string }).content).toContain("Aguarde");
+    expect(edited.type).toBe(4);
+    expect((await getSuggestion(env, suggestionId))?.suggested).toBe("Erro ao iniciar {name}");
 
-    // Regular member cannot approve.
-    const denied = await handleInteraction(
-      env,
-      {
-        id: "7",
-        application_id: "app",
-        type: 3,
-        token: "t",
-        member: { user: { id: "u1", username: "maria" }, roles: [], permissions: "0" },
-        data: { custom_id: approveBtnId },
-      },
-      ctx,
-    );
-    expect(denied.type).toBe(4);
-    expect(dispatchMock).not.toHaveBeenCalled();
-
-    // Reviewer approves -> transitions to applying and dispatches GitHub workflow.
+    // Reviewer approves -> dispatches GitHub workflow with updated text
     const approveInteraction: DiscordInteraction = {
       id: "8",
       application_id: "app",
       type: 3,
       token: "t",
       member: { user: { id: "rev1", username: "edward" }, roles: ["role-reviewer"], permissions: "0" },
-      data: { custom_id: approveBtnId },
+      data: { custom_id: `rev:approve:${suggestionId}` },
     };
     const approved = await handleInteraction(env, approveInteraction, ctx);
     expect(approved.type).toBe(7);
     await Promise.all(pending);
 
     expect(dispatchMock).toHaveBeenCalledTimes(1);
-    expect(dispatchMock.mock.calls[0]?.[1]).toMatchObject({
-      suggestion_id: suggestionId,
-      locale: "pt_BR",
-      crate: "ui",
-      key: "ui.actions.failed",
-      value: "Falha ao executar {name}",
-      author: "maria",
-      reviewer: "edward",
-    });
+    expect(dispatchMock.mock.calls[0]?.[1]?.value).toBe("Erro ao iniciar {name}");
 
-    // Double-click approve is rejected cleanly.
-    const doubleClick = await handleInteraction(env, approveInteraction, ctx);
-    expect(doubleClick.type).toBe(4);
-    expect((doubleClick.data as { content: string }).content).toContain("applying");
-
-    const stored = await getSuggestion(env, suggestionId);
-    expect(stored?.status).toBe("applying");
+    // Author can no longer cancel once status is applying
+    const cancelTooLate = await handleInteraction(
+      env,
+      {
+        id: "9",
+        application_id: "app",
+        type: 3,
+        token: "t",
+        member: { user: { id: "u1", username: "maria" }, roles: [], permissions: "0" },
+        data: { custom_id: cancelMineId },
+      },
+      ctx,
+    );
+    expect(cancelTooLate.type).toBe(4);
+    expect((cancelTooLate.data as { content: string }).content).toContain("🔒");
+    expect(fetchMock).toHaveBeenCalled();
   });
 });

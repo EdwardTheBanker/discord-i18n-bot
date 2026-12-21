@@ -18,7 +18,7 @@ function withSafeMentions(payload: DiscordMessagePayload): DiscordMessagePayload
 async function discordRequest<T>(
   path: string,
   init: {
-    method: "POST" | "PATCH" | "PUT" | "GET";
+    method: "POST" | "PATCH" | "PUT" | "GET" | "DELETE";
     botToken?: string;
     body?: unknown;
   },
@@ -104,6 +104,22 @@ export async function pinChannelMessage(
   try {
     await discordRequest<unknown>(`/channels/${channelId}/pins/${messageId}`, {
       method: "PUT",
+      botToken: env.DISCORD_BOT_TOKEN,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteChannelMessage(
+  env: Env,
+  channelId: string,
+  messageId: string,
+): Promise<boolean> {
+  try {
+    await discordRequest<unknown>(`/channels/${channelId}/messages/${messageId}`, {
+      method: "DELETE",
       botToken: env.DISCORD_BOT_TOKEN,
     });
     return true;

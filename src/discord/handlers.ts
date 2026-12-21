@@ -1,5 +1,6 @@
 import {
   formatAutocompleteChoice,
+  formatEntryArea,
   formatSelectOption,
   searchCatalog,
 } from "../catalog/search";
@@ -8,10 +9,12 @@ import {
   getCatalog,
   getDraft,
   getPendingIds,
+  getStickyPanelMessageId,
   getSuggestion,
   getUserLocale,
   putDraft,
   putSuggestion,
+  setStickyPanelMessageId,
   setUserLocale,
   trackPendingSuggestion,
 } from "../catalog/store";
@@ -25,17 +28,25 @@ import { listOpenCommunityPrs, triggerApplyDispatch } from "../github/client";
 import { canReviewLocale, isServerAdmin } from "../review/permissions";
 import { resolveTargetChannelId } from "../review/routing";
 import type {
+  CatalogEntry,
+  DiscordButton,
   DiscordInteraction,
   DiscordInteractionResponse,
   DiscordModalComponent,
+  DiscordModalTopComponent,
   DiscordOption,
   Env,
   LocaleCode,
   SuggestionRecord,
 } from "../types";
 import { formatCopy, getUiCopy, type UiCopy } from "../ui-copy";
-import { validateSuggestion } from "../validation/i18n";
 import {
+  computeSinglePlaceholderAutoFix,
+  extractPlaceholders,
+  validateSuggestion,
+} from "../validation/i18n";
+import {
+  deleteChannelMessage,
   editChannelMessage,
   editOriginalInteractionResponse,
   pinChannelMessage,
@@ -43,9 +54,12 @@ import {
 } from "./api";
 import {
   buildLanguagePicker,
+  buildLanguageSelectOptions,
   buildPreviewMessage,
+  buildStickyPanel,
   buildSuggestionCard,
   buildWelcomePanel,
+  MISSING_LANGUAGE_VALUE,
 } from "./embeds";
 
 const INTERACTION_PONG = 1;
@@ -74,6 +88,13 @@ function ephemeralText(content: string): DiscordInteractionResponse {
   };
 }
 
+function missingLanguageResponse(env: Env, copy: UiCopy): DiscordInteractionResponse {
+  const ideasChannel = env.IDEAS_CHANNEL_ID?.trim()
+    ? `<#${env.IDEAS_CHANNEL_ID.trim()}>`
+    : "**#ideas**";
+  return ephemeralText(`🌍 ${formatCopy(copy.missingLanguageReply, { ideasChannel })}`);
+}
+
 function getActor(interaction: DiscordInteraction): { id: string; name: string } {
   const user = interaction.member?.user ?? interaction.user;
   const id = user?.id ?? "0";
@@ -89,30 +110,65 @@ function getOptionString(options: readonly DiscordOption[] | undefined, name: st
   return typeof found?.value === "string" ? found.value : null;
 }
 
-function extractModalValues(components: readonly DiscordModalComponent[] | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
+interface ExtractedModalFields {
+  text: Record<string, string>;
+  selects: Record<string, string[]>;
+}
+
+/**
+ * Supports both modern Modal Labels (`type: 18`, with nested `component`)
+ * and legacy Action Rows (`type: 1`, with nested `components`).
+ */
+export function extractModalFields(
+  components: readonly DiscordModalComponent[] | undefined,
+): ExtractedModalFields {
+  const text: Record<string, string> = {};
+  const selects: Record<string, string[]> = {};
   if (!components) {
-    return out;
+    return { text, selects };
   }
-  for (const row of components) {
-    if (row.custom_id && typeof row.value === "string") {
-      out[row.custom_id] = row.value;
+  for (const item of components) {
+    if (item.component?.custom_id) {
+      if (typeof item.component.value === "string") {
+        text[item.component.custom_id] = item.component.value;
+      }
+      if (Array.isArray(item.component.values)) {
+        selects[item.component.custom_id] = item.component.values;
+      }
     }
-    if (row.components) {
-      for (const child of row.components) {
-        if (child.custom_id && typeof child.value === "string") {
-          out[child.custom_id] = child.value;
+    if (item.custom_id) {
+      if (typeof item.value === "string") {
+        text[item.custom_id] = item.value;
+      }
+      if (Array.isArray(item.values)) {
+        selects[item.custom_id] = item.values;
+      }
+    }
+    if (item.components) {
+      for (const child of item.components) {
+        if (child.custom_id) {
+          if (typeof child.value === "string") {
+            text[child.custom_id] = child.value;
+          }
+          if (Array.isArray(child.values)) {
+            selects[child.custom_id] = child.values;
+          }
         }
       }
     }
   }
-  return out;
+  return { text, selects };
 }
 
 function shortId(): string {
   const bytes = new Uint8Array(6);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function clipText(text: string, maxLen: number): string {
+  const clean = text.trim();
+  return clean.length <= maxLen ? clean : clean.slice(0, Math.max(1, maxLen - 1)) + "…";
 }
 
 async function resolveUserLocale(
@@ -131,77 +187,130 @@ async function resolveUserLocale(
   return detectLocaleFromDiscord(interaction.locale);
 }
 
-function buildSearchModal(copy: UiCopy, locale: LocaleCode): DiscordInteractionResponse {
-  const langLabel = formatLocaleLabel(locale);
+function buildSearchModal(copy: UiCopy, locale: LocaleCode | null): DiscordInteractionResponse {
+  const components: DiscordModalTopComponent[] = [];
+
+  if (!locale) {
+    components.push({
+      type: 18,
+      label: copy.languageFieldLabel.slice(0, 45),
+      description: copy.languageFieldDesc.slice(0, 100),
+      component: {
+        type: 3,
+        custom_id: "locale",
+        placeholder: copy.pickLanguagePrompt.slice(0, 100),
+        options: buildLanguageSelectOptions(copy, null),
+        required: true,
+      },
+    });
+  }
+
+  components.push({
+    type: 18,
+    label: copy.searchInputLabel.slice(0, 45),
+    description: copy.searchInputDesc.slice(0, 100),
+    component: {
+      type: 4,
+      custom_id: "query",
+      style: 1,
+      placeholder: copy.searchInputPlaceholder.slice(0, 100),
+      required: true,
+      min_length: 1,
+      max_length: 120,
+    },
+  });
+
+  const title = locale
+    ? formatCopy(copy.searchModalTitle, { lang: formatLocaleLabel(locale) }).slice(0, 45)
+    : copy.searchModalTitleGeneric.slice(0, 45);
+
   return {
     type: RESPONSE_MODAL,
     data: {
-      custom_id: `modal:search:${locale}`,
-      title: formatCopy(copy.searchModalTitle, { lang: langLabel }).slice(0, 45),
-      components: [
-        {
-          type: 1,
-          components: [
-            {
-              type: 4,
-              custom_id: "query",
-              style: 1,
-              label: copy.searchInputLabel.slice(0, 45),
-              placeholder: copy.searchInputPlaceholder.slice(0, 100),
-              required: true,
-              min_length: 1,
-              max_length: 120,
-            },
-          ],
-        },
-      ],
+      custom_id: locale ? `modal:search:${locale}` : "modal:search:__pick__",
+      title,
+      components,
     },
   };
+}
+
+function buildReadOnlyContextMarkdown(
+  copy: UiCopy,
+  locale: LocaleCode,
+  enText: string,
+  currentText: string,
+  areaLabel: string,
+): string {
+  const langLabel = formatLocaleLabel(locale);
+  const placeholders = extractPlaceholders(enText);
+  const lines = [
+    `**🇬🇧 English:** ${clipText(enText, 600)}`,
+    `**${langLabel}:** ${clipText(currentText, 600)}`,
+  ];
+  if (placeholders.length > 0) {
+    const tokens = placeholders.map((p) => `\`{${p}}\``).join(", ");
+    lines.push(`⚠️ ${formatCopy(copy.previewPlaceholderWarning, { tokens })}`);
+  }
+  if (areaLabel) {
+    lines.push(`-# ${areaLabel}`);
+  }
+  return clipText(lines.join("\n"), 1800);
 }
 
 function buildSuggestModal(
   copy: UiCopy,
   locale: LocaleCode,
-  entryId: string,
+  entry: CatalogEntry,
   prefillValue: string,
   prefillReason = "",
+  customIdOverride?: string,
+  titleOverride?: string,
 ): DiscordInteractionResponse {
   const langLabel = formatLocaleLabel(locale);
+  const contextMd = buildReadOnlyContextMarkdown(
+    copy,
+    locale,
+    entry.e,
+    entry.v,
+    `${formatEntryArea(entry)} • ${entry.k}`,
+  );
+
   return {
     type: RESPONSE_MODAL,
     data: {
-      custom_id: `modal:suggest:${locale}:${entryId}`,
-      title: formatCopy(copy.suggestModalTitle, { lang: langLabel }).slice(0, 45),
+      custom_id: customIdOverride ?? `modal:suggest:${locale}:${entry.id}`,
+      title: (titleOverride ?? formatCopy(copy.suggestModalTitle, { lang: langLabel })).slice(0, 45),
       components: [
         {
-          type: 1,
-          components: [
-            {
-              type: 4,
-              custom_id: "value",
-              style: 2,
-              label: copy.suggestInputLabel.slice(0, 45),
-              required: true,
-              min_length: 1,
-              max_length: 4000,
-              value: prefillValue.slice(0, 4000),
-            },
-          ],
+          type: 10,
+          content: contextMd,
         },
         {
-          type: 1,
-          components: [
-            {
-              type: 4,
-              custom_id: "reason",
-              style: 1,
-              label: copy.reasonInputLabel.slice(0, 45),
-              placeholder: copy.reasonInputPlaceholder.slice(0, 100),
-              required: false,
-              max_length: 250,
-              value: prefillReason.slice(0, 250),
-            },
-          ],
+          type: 18,
+          label: copy.suggestInputLabel.slice(0, 45),
+          description: copy.suggestInputDesc.slice(0, 100),
+          component: {
+            type: 4,
+            custom_id: "value",
+            style: 2,
+            required: true,
+            min_length: 1,
+            max_length: 4000,
+            value: prefillValue.slice(0, 4000),
+          },
+        },
+        {
+          type: 18,
+          label: copy.reasonInputLabel.slice(0, 45),
+          component: {
+            type: 4,
+            custom_id: "reason",
+            style: 1,
+            placeholder: copy.reasonInputPlaceholder.slice(0, 100),
+            required: false,
+            max_length: 250,
+            value: prefillReason.slice(0, 250),
+          },
         },
       ],
     },
@@ -241,6 +350,103 @@ function formatValidationError(
       return `⚠️ ${parts.join("\n")}`;
     }
   }
+}
+
+async function refreshStickyPanel(env: Env, channelId: string): Promise<void> {
+  try {
+    const previousStickyId = await getStickyPanelMessageId(env, channelId);
+    if (previousStickyId) {
+      await deleteChannelMessage(env, channelId, previousStickyId);
+    }
+    const posted = await postChannelMessage(env, channelId, buildStickyPanel(getUiCopy("en")));
+    await setStickyPanelMessageId(env, channelId, posted.id);
+  } catch {
+    // Non-fatal: the pinned panel remains available even if sticky refresh hits rate limits.
+  }
+}
+
+async function publishNewSuggestion(
+  env: Env,
+  ctx: ExecutionContext,
+  copy: UiCopy,
+  actor: { id: string; name: string },
+  locale: LocaleCode,
+  entry: CatalogEntry,
+  normalizedValue: string,
+  reason: string,
+  fallbackChannelId: string | undefined,
+): Promise<DiscordInteractionResponse> {
+  const waitSeconds = await checkAndSetCooldown(env, actor.id);
+  if (waitSeconds > 0) {
+    return ephemeralText(`⏳ ${formatCopy(copy.errCooldown, { seconds: waitSeconds })}`);
+  }
+
+  const channelId = resolveTargetChannelId(env, locale) ?? fallbackChannelId ?? null;
+  if (!channelId) {
+    return ephemeralText(`⚠️ ${copy.errNoChannelConfigured}`);
+  }
+
+  const suggestionId = shortId();
+  const now = new Date().toISOString();
+  const record: SuggestionRecord = {
+    id: suggestionId,
+    locale,
+    crate: entry.c,
+    key: entry.k,
+    entryId: entry.id,
+    context: entry.ctx,
+    en: entry.e,
+    current: entry.v,
+    suggested: normalizedValue,
+    reason,
+    authorId: actor.id,
+    authorName: actor.name,
+    channelId,
+    messageId: "",
+    status: "pending",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const posted = await postChannelMessage(env, channelId, buildSuggestionCard(record, getUiCopy("en")));
+  record.messageId = posted.id;
+  await putSuggestion(env, record);
+  await trackPendingSuggestion(env, locale, suggestionId, true);
+  ctx.waitUntil(refreshStickyPanel(env, channelId));
+
+  return {
+    type: RESPONSE_CHANNEL_MESSAGE,
+    data: {
+      content: `✅ ${formatCopy(copy.submittedOk, { channelId })}`,
+      components: [
+        {
+          type: 1,
+          components: [
+            {
+              type: 2,
+              style: 1,
+              label: `🌍 ${copy.btnSuggestAnother}`,
+              custom_id: `search:again:${locale}`,
+            },
+            {
+              type: 2,
+              style: 2,
+              label: `✏️ ${copy.btnEditMine}`,
+              custom_id: `author:edit:${suggestionId}`,
+            },
+            {
+              type: 2,
+              style: 4,
+              label: `🗑️ ${copy.btnCancelMine}`,
+              custom_id: `author:cancel:${suggestionId}`,
+            },
+          ],
+        },
+      ],
+      flags: FLAG_EPHEMERAL,
+      allowed_mentions: { parse: [] },
+    },
+  };
 }
 
 async function handleAutocomplete(
@@ -284,10 +490,7 @@ async function handleTranslateCommand(
 
   const locale = await resolveUserLocale(env, interaction, explicitLang);
   if (!locale) {
-    return {
-      type: RESPONSE_CHANNEL_MESSAGE,
-      data: buildLanguagePicker(copy, "search", null),
-    };
+    return buildSearchModal(copy, null);
   }
   if (explicitLang && isLocaleCode(explicitLang)) {
     const actor = getActor(interaction);
@@ -301,13 +504,10 @@ async function handleTranslateCommand(
     );
   }
 
-  // Exact selection from autocomplete returns the 12-hex entry ID.
+  // Exact autocomplete choice opens the editor modal directly (1 step, no preview hop!).
   const directEntry = catalog.byId.get(textParam);
   if (directEntry) {
-    return {
-      type: RESPONSE_CHANNEL_MESSAGE,
-      data: buildPreviewMessage(copy, locale, directEntry),
-    };
+    return buildSuggestModal(copy, locale, directEntry, directEntry.v);
   }
 
   // Fallback when user hit Enter without picking an autocomplete option.
@@ -318,10 +518,7 @@ async function handleTranslateCommand(
     );
   }
   if (matches.length === 1 && matches[0]) {
-    return {
-      type: RESPONSE_CHANNEL_MESSAGE,
-      data: buildPreviewMessage(copy, locale, matches[0].entry),
-    };
+    return buildSuggestModal(copy, locale, matches[0].entry, matches[0].entry.v);
   }
   return {
     type: RESPONSE_CHANNEL_MESSAGE,
@@ -434,7 +631,6 @@ async function handleTranslateSetupCommand(
   env: Env,
   interaction: DiscordInteraction,
 ): Promise<DiscordInteractionResponse> {
-  const copy = getUiCopy(interaction.locale);
   if (!isServerAdmin(interaction.member)) {
     return ephemeralText("❌ Only server administrators can post the translation panel.");
   }
@@ -498,12 +694,7 @@ async function handleComponent(
 
   if (customId === "panel:suggest") {
     const locale = await resolveUserLocale(env, interaction);
-    if (!locale) {
-      return {
-        type: RESPONSE_CHANNEL_MESSAGE,
-        data: buildLanguagePicker(copy, "search", null),
-      };
-    }
+    // Opens the search modal directly (with inline language select only when locale is unknown!).
     return buildSearchModal(copy, locale);
   }
 
@@ -518,6 +709,9 @@ async function handleComponent(
   if (customId.startsWith("lang:pick:")) {
     const nextAction = customId.split(":")[2];
     const selected = interaction.data?.values?.[0];
+    if (selected === MISSING_LANGUAGE_VALUE) {
+      return missingLanguageResponse(env, copy);
+    }
     if (!selected || !isLocaleCode(selected)) {
       return ephemeralText("❌ Invalid language selection.");
     }
@@ -566,13 +760,8 @@ async function handleComponent(
     if (!entry) {
       return ephemeralText(`❌ ${copy.errNotFound}`);
     }
-    return {
-      type: RESPONSE_UPDATE_MESSAGE,
-      data: {
-        ...buildPreviewMessage(copy, locale, entry),
-        content: "",
-      },
-    };
+    // Opens the editor modal directly with read-only EN/Current/placeholder context!
+    return buildSuggestModal(copy, locale, entry, entry.v);
   }
 
   if (customId.startsWith("preview:edit:")) {
@@ -585,7 +774,7 @@ async function handleComponent(
     if (!entry) {
       return ephemeralText(`❌ ${copy.errNotFound}`);
     }
-    return buildSuggestModal(copy, locale, entry.id, entry.v);
+    return buildSuggestModal(copy, locale, entry, entry.v);
   }
 
   if (customId.startsWith("draft:fix:")) {
@@ -594,7 +783,111 @@ async function handleComponent(
     if (!draft || draft.authorId !== actor.id) {
       return ephemeralText(`⚠️ ${copy.errDraftExpired}`);
     }
-    return buildSuggestModal(copy, draft.locale, draft.entryId, draft.suggested, draft.reason);
+    const catalog = await getCatalog(env, draft.locale);
+    const entry = catalog?.byId.get(draft.entryId);
+    if (!entry) {
+      return ephemeralText(`❌ ${copy.errNotFound}`);
+    }
+    return buildSuggestModal(copy, draft.locale, entry, draft.suggested, draft.reason);
+  }
+
+  if (customId.startsWith("draft:autofix:")) {
+    const draftId = customId.slice("draft:autofix:".length);
+    const draft = await getDraft(env, draftId);
+    if (!draft || draft.authorId !== actor.id || !draft.autoFixedValue) {
+      return ephemeralText(`⚠️ ${copy.errDraftExpired}`);
+    }
+    const catalog = await getCatalog(env, draft.locale);
+    const entry = catalog?.byId.get(draft.entryId);
+    if (!entry) {
+      return ephemeralText(`❌ ${copy.errNotFound}`);
+    }
+    const check = validateSuggestion(draft.autoFixedValue, entry.e, entry.v);
+    if (!check.ok) {
+      return ephemeralText(formatValidationError(copy, check));
+    }
+    return publishNewSuggestion(
+      env,
+      ctx,
+      copy,
+      actor,
+      draft.locale,
+      entry,
+      check.normalized,
+      draft.reason,
+      interaction.channel_id,
+    );
+  }
+
+  if (customId.startsWith("author:")) {
+    const [, action, suggestionId] = customId.split(":");
+    if (!suggestionId) {
+      return ephemeralText("❌ Missing suggestion ID.");
+    }
+    const record = await getSuggestion(env, suggestionId);
+    if (!record) {
+      return ephemeralText("❌ Suggestion not found.");
+    }
+    if (record.authorId !== actor.id || record.status !== "pending") {
+      return ephemeralText(`🔒 ${copy.errNotAuthorOrLocked}`);
+    }
+
+    if (action === "edit") {
+      const catalog = await getCatalog(env, record.locale);
+      const entry: CatalogEntry = catalog?.byId.get(record.entryId) ?? {
+        id: record.entryId,
+        c: record.crate,
+        k: record.key,
+        ctx: record.context,
+        e: record.en,
+        v: record.current,
+      };
+      return buildSuggestModal(
+        copy,
+        record.locale,
+        entry,
+        record.suggested,
+        record.reason,
+        `modal:author_edit:${record.id}`,
+        copy.editOwnModalTitle,
+      );
+    }
+
+    if (action === "cancel") {
+      const cancelled: SuggestionRecord = {
+        ...record,
+        status: "rejected",
+        reviewerId: actor.id,
+        reviewerName: actor.name,
+        rejectReason: "Cancelled by author",
+        updatedAt: new Date().toISOString(),
+      };
+      await putSuggestion(env, cancelled);
+      await trackPendingSuggestion(env, record.locale, record.id, false);
+      if (record.channelId && record.messageId) {
+        await deleteChannelMessage(env, record.channelId, record.messageId);
+      }
+      return {
+        type: RESPONSE_UPDATE_MESSAGE,
+        data: {
+          content: `🗑️ ${copy.cancelledOwnOk}`,
+          components: [
+            {
+              type: 1,
+              components: [
+                {
+                  type: 2,
+                  style: 1,
+                  label: `🌍 ${copy.btnSuggestAnother}`,
+                  custom_id: `search:again:${record.locale}`,
+                },
+              ],
+            },
+          ],
+          allowed_mentions: { parse: [] },
+        },
+      };
+    }
   }
 
   if (customId.startsWith("rev:")) {
@@ -637,6 +930,13 @@ async function handleComponent(
       if (record.status !== "pending") {
         return ephemeralText(formatCopy(copy.errAlreadyProcessed, { status: record.status }));
       }
+      const contextMd = buildReadOnlyContextMarkdown(
+        copy,
+        record.locale,
+        record.en,
+        record.current,
+        `${record.crate} • ${record.key}`,
+      );
       return {
         type: RESPONSE_MODAL,
         data: {
@@ -646,20 +946,19 @@ async function handleComponent(
             45,
           ),
           components: [
+            { type: 10, content: contextMd },
             {
-              type: 1,
-              components: [
-                {
-                  type: 4,
-                  custom_id: "value",
-                  style: 2,
-                  label: copy.suggestInputLabel.slice(0, 45),
-                  required: true,
-                  min_length: 1,
-                  max_length: 4000,
-                  value: record.suggested.slice(0, 4000),
-                },
-              ],
+              type: 18,
+              label: copy.suggestInputLabel.slice(0, 45),
+              component: {
+                type: 4,
+                custom_id: "value",
+                style: 2,
+                required: true,
+                min_length: 1,
+                max_length: 4000,
+                value: record.suggested.slice(0, 4000),
+              },
             },
           ],
         },
@@ -677,17 +976,15 @@ async function handleComponent(
           title: copy.rejectModalTitle.slice(0, 45),
           components: [
             {
-              type: 1,
-              components: [
-                {
-                  type: 4,
-                  custom_id: "reason",
-                  style: 1,
-                  label: copy.rejectReasonLabel.slice(0, 45),
-                  required: false,
-                  max_length: 250,
-                },
-              ],
+              type: 18,
+              label: copy.rejectReasonLabel.slice(0, 45),
+              component: {
+                type: 4,
+                custom_id: "reason",
+                style: 1,
+                required: false,
+                max_length: 250,
+              },
             },
           ],
         },
@@ -705,19 +1002,27 @@ async function handleModalSubmit(
 ): Promise<DiscordInteractionResponse> {
   const copy = getUiCopy(interaction.locale);
   const customId = interaction.data?.custom_id ?? "";
-  const values = extractModalValues(interaction.data?.components);
+  const { text: values, selects } = extractModalFields(interaction.data?.components);
   const actor = getActor(interaction);
 
   if (customId.startsWith("modal:search:")) {
-    const locale = customId.slice("modal:search:".length);
-    if (!isLocaleCode(locale)) {
+    const rawLocale = customId.slice("modal:search:".length);
+    const chosenLocale = rawLocale === "__pick__" ? (selects.locale?.[0] ?? "") : rawLocale;
+    if (chosenLocale === MISSING_LANGUAGE_VALUE) {
+      return missingLanguageResponse(env, copy);
+    }
+    if (!isLocaleCode(chosenLocale)) {
       return ephemeralText("❌ Invalid language.");
     }
+    if (rawLocale === "__pick__") {
+      await setUserLocale(env, actor.id, chosenLocale);
+    }
+
     const query = (values.query ?? "").trim();
-    const catalog = await getCatalog(env, locale);
+    const catalog = await getCatalog(env, chosenLocale);
     if (!catalog) {
       return ephemeralText(
-        `⚠️ ${formatCopy(copy.errCatalogNotSynced, { lang: formatLocaleLabel(locale) })}`,
+        `⚠️ ${formatCopy(copy.errCatalogNotSynced, { lang: formatLocaleLabel(chosenLocale) })}`,
       );
     }
     const matches = searchCatalog(catalog.bundle.entries, query, 25);
@@ -727,13 +1032,13 @@ async function handleModalSubmit(
         data: {
           content: formatCopy(copy.searchNoResults, {
             query: query || "…",
-            lang: formatLocaleLabel(locale),
+            lang: formatLocaleLabel(chosenLocale),
           }),
           components: [
             {
               type: 1,
               components: [
-                { type: 2, style: 1, label: `🔍 ${copy.btnSearchAgain}`, custom_id: `search:again:${locale}` },
+                { type: 2, style: 1, label: `🔍 ${copy.btnSearchAgain}`, custom_id: `search:again:${chosenLocale}` },
                 { type: 2, style: 2, label: `🌐 ${copy.btnChangeLang}`, custom_id: "panel:lang" },
               ],
             },
@@ -747,7 +1052,7 @@ async function handleModalSubmit(
     if (matches.length === 1 && matches[0]) {
       return {
         type: RESPONSE_CHANNEL_MESSAGE,
-        data: buildPreviewMessage(copy, locale, matches[0].entry),
+        data: buildPreviewMessage(copy, chosenLocale, matches[0].entry),
       };
     }
 
@@ -755,7 +1060,7 @@ async function handleModalSubmit(
       type: RESPONSE_CHANNEL_MESSAGE,
       data: {
         content: formatCopy(copy.searchSelectHeader, {
-          lang: formatLocaleLabel(locale),
+          lang: formatLocaleLabel(chosenLocale),
           query,
         }),
         components: [
@@ -764,7 +1069,7 @@ async function handleModalSubmit(
             components: [
               {
                 type: 3,
-                custom_id: `search:pick:${locale}`,
+                custom_id: `search:pick:${chosenLocale}`,
                 placeholder: copy.searchSelectPlaceholder.slice(0, 100),
                 options: matches.map((m) => formatSelectOption(m.entry)),
               },
@@ -773,7 +1078,7 @@ async function handleModalSubmit(
           {
             type: 1,
             components: [
-              { type: 2, style: 2, label: `🔍 ${copy.btnSearchAgain}`, custom_id: `search:again:${locale}` },
+              { type: 2, style: 2, label: `🔍 ${copy.btnSearchAgain}`, custom_id: `search:again:${chosenLocale}` },
               { type: 2, style: 2, label: `🌐 ${copy.btnChangeLang}`, custom_id: "panel:lang" },
             ],
           },
@@ -800,6 +1105,7 @@ async function handleModalSubmit(
     const validation = validateSuggestion(rawSuggested, entry.e, entry.v);
     if (!validation.ok) {
       if (validation.reason === "placeholder_mismatch") {
+        const autoFix = computeSinglePlaceholderAutoFix(rawSuggested, entry.e, entry.v);
         const draftId = shortId();
         await putDraft(env, draftId, {
           locale,
@@ -808,24 +1114,29 @@ async function handleModalSubmit(
           reason,
           authorId: actor.id,
           createdAt: new Date().toISOString(),
+          autoFixedValue: autoFix?.fixedValue,
+          autoFixedToToken: autoFix?.toToken,
+        });
+        const buttons: DiscordButton[] = [];
+        if (autoFix) {
+          buttons.push({
+            type: 2,
+            style: 3,
+            label: `✨ ${formatCopy(copy.btnAutoFixPlaceholder, { token: autoFix.toToken })}`.slice(0, 80),
+            custom_id: `draft:autofix:${draftId}`,
+          });
+        }
+        buttons.push({
+          type: 2,
+          style: 1,
+          label: `✏️ ${copy.btnFixDraft}`,
+          custom_id: `draft:fix:${draftId}`,
         });
         return {
           type: RESPONSE_CHANNEL_MESSAGE,
           data: {
             content: formatValidationError(copy, validation),
-            components: [
-              {
-                type: 1,
-                components: [
-                  {
-                    type: 2,
-                    style: 1,
-                    label: `✏️ ${copy.btnFixDraft}`,
-                    custom_id: `draft:fix:${draftId}`,
-                  },
-                ],
-              },
-            ],
+            components: [{ type: 1, components: buttons }],
             flags: FLAG_EPHEMERAL,
             allowed_mentions: { parse: [] },
           },
@@ -834,44 +1145,85 @@ async function handleModalSubmit(
       return ephemeralText(formatValidationError(copy, validation));
     }
 
-    const waitSeconds = await checkAndSetCooldown(env, actor.id);
-    if (waitSeconds > 0) {
-      return ephemeralText(`⏳ ${formatCopy(copy.errCooldown, { seconds: waitSeconds })}`);
-    }
-
-    const channelId = resolveTargetChannelId(env, locale) ?? interaction.channel_id ?? null;
-    if (!channelId) {
-      return ephemeralText(`⚠️ ${copy.errNoChannelConfigured}`);
-    }
-
-    const suggestionId = shortId();
-    const now = new Date().toISOString();
-    const record: SuggestionRecord = {
-      id: suggestionId,
+    return publishNewSuggestion(
+      env,
+      ctx,
+      copy,
+      actor,
       locale,
-      crate: entry.c,
-      key: entry.k,
-      entryId: entry.id,
-      context: entry.ctx,
-      en: entry.e,
-      current: entry.v,
+      entry,
+      validation.normalized,
+      reason,
+      interaction.channel_id,
+    );
+  }
+
+  if (customId.startsWith("modal:author_edit:")) {
+    const suggestionId = customId.slice("modal:author_edit:".length);
+    const record = await getSuggestion(env, suggestionId);
+    if (!record) {
+      return ephemeralText("❌ Suggestion not found.");
+    }
+    if (record.authorId !== actor.id || record.status !== "pending") {
+      return ephemeralText(`🔒 ${copy.errNotAuthorOrLocked}`);
+    }
+
+    const rawEdited = values.value ?? "";
+    const reason = (values.reason ?? record.reason).trim();
+    const validation = validateSuggestion(rawEdited, record.en, record.current);
+    if (!validation.ok) {
+      return ephemeralText(formatValidationError(copy, validation));
+    }
+
+    const updated: SuggestionRecord = {
+      ...record,
       suggested: validation.normalized,
       reason,
-      authorId: actor.id,
-      authorName: actor.name,
-      channelId,
-      messageId: "",
-      status: "pending",
-      createdAt: now,
-      updatedAt: now,
+      updatedAt: new Date().toISOString(),
     };
+    await putSuggestion(env, updated);
+    if (updated.channelId && updated.messageId) {
+      await editChannelMessage(
+        env,
+        updated.channelId,
+        updated.messageId,
+        buildSuggestionCard(updated, getUiCopy("en")),
+      );
+    }
 
-    const posted = await postChannelMessage(env, channelId, buildSuggestionCard(record, getUiCopy("en")));
-    record.messageId = posted.id;
-    await putSuggestion(env, record);
-    await trackPendingSuggestion(env, locale, suggestionId, true);
-
-    return ephemeralText(`✅ ${formatCopy(copy.submittedOk, { channelId })}`);
+    return {
+      type: RESPONSE_CHANNEL_MESSAGE,
+      data: {
+        content: `✅ ${formatCopy(copy.updatedOwnOk, { channelId: updated.channelId })}`,
+        components: [
+          {
+            type: 1,
+            components: [
+              {
+                type: 2,
+                style: 1,
+                label: `🌍 ${copy.btnSuggestAnother}`,
+                custom_id: `search:again:${updated.locale}`,
+              },
+              {
+                type: 2,
+                style: 2,
+                label: `✏️ ${copy.btnEditMine}`,
+                custom_id: `author:edit:${updated.id}`,
+              },
+              {
+                type: 2,
+                style: 4,
+                label: `🗑️ ${copy.btnCancelMine}`,
+                custom_id: `author:cancel:${updated.id}`,
+              },
+            ],
+          },
+        ],
+        flags: FLAG_EPHEMERAL,
+        allowed_mentions: { parse: [] },
+      },
+    };
   }
 
   if (customId.startsWith("modal:rev_edit:")) {

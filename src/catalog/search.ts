@@ -13,6 +13,10 @@ export interface SearchMatch {
 
 export function normalizeForSearch(text: string): string {
   return text
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\u2026/g, "...")
+    .replace(/[\u2013\u2014]/g, "-")
     .normalize("NFD")
     .replace(COMBINING_MARKS_RE, "")
     .toLowerCase()
@@ -31,8 +35,54 @@ export function tokenizeForSearch(text: string): string[] {
   return Array.from(new Set(tokens));
 }
 
+/**
+ * Fast O(n) check for Damerau-Levenshtein distance <= 1 (single substitution,
+ * insertion, deletion, or adjacent transposition) on tokens of length >= 4.
+ */
+export function editDistanceAtMostOne(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  const la = a.length;
+  const lb = b.length;
+  if (la < 4 || lb < 4 || Math.abs(la - lb) > 1) {
+    return false;
+  }
+
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+
+  while (i < la && j < lb) {
+    if (a[i] === b[j]) {
+      i += 1;
+      j += 1;
+      continue;
+    }
+    edits += 1;
+    if (edits > 1) {
+      return false;
+    }
+    if (la === lb) {
+      // Adjacent transposition (e.g. "baukcp" / "desinstlaar")
+      if (i + 1 < la && a[i] === b[j + 1] && a[i + 1] === b[j]) {
+        i += 2;
+        j += 2;
+      } else {
+        i += 1;
+        j += 1;
+      }
+    } else if (la > lb) {
+      i += 1;
+    } else {
+      j += 1;
+    }
+  }
+  return true;
+}
+
 function tokenOverlapScore(queryTokens: readonly string[], targetText: string): number {
-  if (queryTokens.length < 2) {
+  if (queryTokens.length === 0) {
     return 0;
   }
   const targetTokens = tokenizeForSearch(targetText);
@@ -40,15 +90,32 @@ function tokenOverlapScore(queryTokens: readonly string[], targetText: string): 
     return 0;
   }
   const targetSet = new Set(targetTokens);
+
+  // Single-word typo fallback (e.g. "bckup" -> "backup", "desintalar" -> "desinstalar")
+  if (queryTokens.length === 1) {
+    const only = queryTokens[0]!;
+    if (only.length < 4) {
+      return 0;
+    }
+    for (const targetTok of targetTokens) {
+      if (editDistanceAtMostOne(only, targetTok)) {
+        return targetTokens.length === 1 ? 340 : 240;
+      }
+    }
+    return 0;
+  }
+
   let matched = 0;
   for (const tok of queryTokens) {
     if (targetSet.has(tok)) {
       matched += 1;
     } else if (tok.length >= 4 && targetTokens.some((t) => t.startsWith(tok))) {
       matched += 0.7;
+    } else if (tok.length >= 4 && targetTokens.some((t) => editDistanceAtMostOne(tok, t))) {
+      matched += 0.65;
     }
   }
-  if (matched < 2) {
+  if (matched < 1.5) {
     return 0;
   }
   // Reward high coverage of the template's fixed words (helps when the user typed a game title

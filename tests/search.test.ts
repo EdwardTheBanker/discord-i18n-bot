@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  editDistanceAtMostOne,
   formatAutocompleteChoice,
   formatSelectOption,
   searchCatalog,
@@ -12,7 +13,7 @@ const SAMPLE: CatalogEntry[] = [
     c: "ui",
     k: "ui.actions.failed",
     ctx: "Actions",
-    e: "Couldn't run {name}",
+    e: "Couldn’t run {name}",
     v: "Não foi possível executar {name}",
   },
   {
@@ -40,6 +41,14 @@ const SAMPLE: CatalogEntry[] = [
     e: "A".repeat(160),
     v: "B".repeat(160),
   },
+  {
+    id: "e1b2c3d4e5f6",
+    c: "ui",
+    k: "ui.backups.back_up_now",
+    ctx: "Backups",
+    e: "Back up now…",
+    v: "Fazer backup agora…",
+  },
 ];
 
 describe("searchCatalog", () => {
@@ -48,9 +57,25 @@ describe("searchCatalog", () => {
     expect(matches[0]?.entry.k).toBe("settings.general.title");
   });
 
-  it("matches English source text when user searches in English", () => {
-    const matches = searchCatalog(SAMPLE, "Couldn't run");
-    expect(matches[0]?.entry.k).toBe("ui.actions.failed");
+  it("matches curly apostrophes and ellipses when user types ASCII punctuation", () => {
+    const apostropheMatch = searchCatalog(SAMPLE, "Couldn't run");
+    expect(apostropheMatch[0]?.entry.k).toBe("ui.actions.failed");
+    expect(apostropheMatch[0]?.score).toBeGreaterThanOrEqual(460);
+
+    const ellipsisMatch = searchCatalog(SAMPLE, "Back up now...");
+    expect(ellipsisMatch[0]?.entry.k).toBe("ui.backups.back_up_now");
+  });
+
+  it("tolerates single-character typos and adjacent transpositions", () => {
+    expect(editDistanceAtMostOne("bckup", "backup")).toBe(true);
+    expect(editDistanceAtMostOne("configurcaoes", "configuracoes")).toBe(true);
+    expect(editDistanceAtMostOne("backup", "completely")).toBe(false);
+
+    const typoSingle = searchCatalog(SAMPLE, "bckup");
+    expect(typoSingle[0]?.entry.k).toBe("ui.backups.back_up_now");
+
+    const typoMulti = searchCatalog(SAMPLE, "fazer bckup agra");
+    expect(typoMulti[0]?.entry.k).toBe("ui.backups.back_up_now");
   });
 
   it("matches template strings even when user includes a game name in place of {name}", () => {

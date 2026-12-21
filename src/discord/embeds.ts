@@ -1,17 +1,19 @@
 import { formatEntryArea } from "../catalog/search";
-import { formatLocaleLabel } from "../locales";
+import { formatLocaleLabel, LOCALES } from "../locales";
 import type {
   CatalogEntry,
   DiscordActionRow,
   DiscordEmbed,
   DiscordMessagePayload,
+  DiscordSelectOption,
   LocaleCode,
   MergeSummaryPayload,
   SuggestionRecord,
 } from "../types";
-import { LOCALES } from "../locales";
 import { formatCopy, type UiCopy } from "../ui-copy";
 import { extractPlaceholders } from "../validation/i18n";
+
+export const MISSING_LANGUAGE_VALUE = "__missing__";
 
 const COLOR_BRAND = 0xff6b2c;
 const COLOR_PENDING = 0xf59e0b;
@@ -28,9 +30,36 @@ function clipField(text: string, maxLen = 1000): string {
   return clean.length <= maxLen ? clean : clean.slice(0, maxLen - 1) + "…";
 }
 
-function escapeBlock(text: string): string {
-  // Prevent user text containing triple backticks from breaking Markdown code blocks.
-  return clipField(text.replace(/```/g, "'''"), 980);
+function escapeBlock(text: string, maxLen = 960): string {
+  return clipField(text.replace(/```/g, "'''"), maxLen);
+}
+
+function formatDiffBlock(previous: string, updated: string): string {
+  const prevLines = escapeBlock(previous, 440)
+    .split("\n")
+    .map((line) => `- ${line}`);
+  const nextLines = escapeBlock(updated, 440)
+    .split("\n")
+    .map((line) => `+ ${line}`);
+  return `\`\`\`diff\n${[...prevLines, ...nextLines].join("\n")}\n\`\`\``;
+}
+
+export function buildLanguageSelectOptions(
+  copy: UiCopy,
+  currentLocale?: LocaleCode | null,
+): DiscordSelectOption[] {
+  const options: DiscordSelectOption[] = LOCALES.map((item) => ({
+    label: `${item.flag} ${item.nativeName}`,
+    value: item.code,
+    description: item.code,
+    default: item.code === currentLocale,
+  }));
+  options.push({
+    label: copy.missingLanguageLabel.slice(0, 100),
+    value: MISSING_LANGUAGE_VALUE,
+    description: copy.missingLanguageDesc.slice(0, 100),
+  });
+  return options;
 }
 
 export function buildWelcomePanel(copy: UiCopy): DiscordMessagePayload {
@@ -41,7 +70,7 @@ export function buildWelcomePanel(copy: UiCopy): DiscordMessagePayload {
       "",
       "1️⃣ Click **Suggest translation** below (your Discord language is detected automatically)",
       "2️⃣ Type a few words you saw in Irori — in your language or in English",
-      "3️⃣ Pick the phrase, edit it, and submit — maintainers review and merge it into Irori",
+      "3️⃣ Pick the phrase, edit it directly, and submit — maintainers review and merge it into Irori",
       "",
       "💡 *Keep tokens inside `{...}` (such as `{name}` or `{count}`) unchanged in English. You can also use `/translate` anywhere.*",
     ].join("\n"),
@@ -71,6 +100,37 @@ export function buildWelcomePanel(copy: UiCopy): DiscordMessagePayload {
   };
 }
 
+export function buildStickyPanel(copy: UiCopy): DiscordMessagePayload {
+  return {
+    embeds: [
+      {
+        description: `🌍 ${copy.stickyDesc}`,
+        color: COLOR_BRAND,
+      },
+    ],
+    components: [
+      {
+        type: 1,
+        components: [
+          {
+            type: 2,
+            style: 1,
+            label: `🌍 ${copy.btnSuggest}`,
+            custom_id: "panel:suggest",
+          },
+          {
+            type: 2,
+            style: 2,
+            label: `🌐 ${copy.btnChangeLang}`,
+            custom_id: "panel:lang",
+          },
+        ],
+      },
+    ],
+    allowed_mentions: { parse: [] },
+  };
+}
+
 export function buildLanguagePicker(
   copy: UiCopy,
   nextAction: "search" | "save",
@@ -83,12 +143,7 @@ export function buildLanguagePicker(
         type: 3,
         custom_id: `lang:pick:${nextAction}`,
         placeholder: copy.pickLanguagePrompt.slice(0, 100),
-        options: LOCALES.map((item) => ({
-          label: `${item.flag} ${item.nativeName}`,
-          value: item.code,
-          description: item.code,
-          default: item.code === currentLocale,
-        })),
+        options: buildLanguageSelectOptions(copy, currentLocale),
       },
     ],
   };
@@ -205,9 +260,8 @@ export function buildSuggestionCard(
   }
 
   const fields = [
-    { name: "🇬🇧 EN", value: `\`\`\`\n${escapeBlock(record.en)}\n\`\`\`` },
-    { name: "Current", value: `\`\`\`\n${escapeBlock(record.current)}\n\`\`\`` },
-    { name: "Suggested", value: `\`\`\`\n${escapeBlock(record.suggested)}\n\`\`\`` },
+    { name: "🇬🇧 EN", value: `\`\`\`\n${escapeBlock(record.en, 500)}\n\`\`\`` },
+    { name: "Change (- current / + suggested)", value: formatDiffBlock(record.current, record.suggested) },
   ];
   if (record.reason.trim()) {
     fields.push({ name: "Note", value: clipField(record.reason, 300) });
