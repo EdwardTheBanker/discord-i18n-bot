@@ -68,11 +68,11 @@ export function buildWelcomePanel(copy: UiCopy): DiscordMessagePayload {
     description: [
       copy.panelDesc,
       "",
-      "1️⃣ Click **Suggest translation** below (your Discord language is detected automatically)",
-      "2️⃣ Type a few words you saw in Irori — in your language or in English",
-      "3️⃣ Pick the phrase, edit it directly, and submit — maintainers review and merge it into Irori",
+      "1️⃣ Click **Suggest translation** below",
+      "2️⃣ Search a few words you saw in the app",
+      "3️⃣ Pick the line, type a better version, and send it",
       "",
-      "💡 *Keep tokens inside `{...}` (such as `{name}` or `{count}`) unchanged in English. You can also use `/translate` anywhere.*",
+      "We'll review it and add it to the app. Just leave words in `{brackets}` like `{name}` as they are.",
     ].join("\n"),
     color: COLOR_BRAND,
   };
