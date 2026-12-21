@@ -54,6 +54,10 @@ function entryNoticeKey(locale: LocaleCode, entryId: string): string {
   return `entry_notice:${locale}:${entryId}`;
 }
 
+function approvedQueueKey(locale: LocaleCode): string {
+  return `approved_queue:${locale}`;
+}
+
 export function clearMemoryCache(): void {
   memoryCache.clear();
 }
@@ -186,6 +190,42 @@ export async function clearEntryNotice(
   entryId: string,
 ): Promise<void> {
   await env.I18N_KV.delete(entryNoticeKey(locale, entryId));
+}
+
+export async function getApprovedQueueIds(env: Env, locale: LocaleCode): Promise<string[]> {
+  const raw = await env.I18N_KV.get(approvedQueueKey(locale), "json");
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter((v): v is string => typeof v === "string" && v.length > 0);
+}
+
+export async function enqueueApprovedSuggestion(
+  env: Env,
+  locale: LocaleCode,
+  suggestionId: string,
+): Promise<string[]> {
+  const existing = await getApprovedQueueIds(env, locale);
+  if (!existing.includes(suggestionId)) {
+    existing.push(suggestionId);
+  }
+  const trimmed = existing.slice(-100);
+  await env.I18N_KV.put(approvedQueueKey(locale), JSON.stringify(trimmed));
+  return trimmed;
+}
+
+export async function removeApprovedQueueIds(
+  env: Env,
+  locale: LocaleCode,
+  idsToRemove: readonly string[],
+): Promise<void> {
+  if (idsToRemove.length === 0) {
+    return;
+  }
+  const removeSet = new Set(idsToRemove);
+  const existing = await getApprovedQueueIds(env, locale);
+  const remaining = existing.filter((id) => !removeSet.has(id));
+  await env.I18N_KV.put(approvedQueueKey(locale), JSON.stringify(remaining));
 }
 
 export async function checkAndSetCooldown(env: Env, userId: string): Promise<number> {

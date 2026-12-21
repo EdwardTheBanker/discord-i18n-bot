@@ -1,8 +1,10 @@
 import {
   clearEntryNotice,
+  getApprovedQueueIds,
   getSuggestion,
   putCatalog,
   putSuggestion,
+  removeApprovedQueueIds,
   setEntryNotice,
   trackPendingSuggestion,
 } from "../catalog/store";
@@ -120,6 +122,147 @@ export async function handleInternalRequest(
     };
     await putCatalog(env, normalized);
     return jsonResponse({ ok: true, locale: normalized.locale, count: normalized.count });
+  }
+
+  if (pathname === "/internal/claim-batch") {
+    const body = parsed as { locale?: unknown; fallback_suggestion_id?: unknown };
+    if (typeof body.locale !== "string" || !isLocaleCode(body.locale)) {
+      return jsonResponse({ error: "Invalid locale in claim-batch payload" }, 400);
+    }
+    const queueIds = await getApprovedQueueIds(env, body.locale);
+    const orderedIds = [...queueIds];
+    if (
+      typeof body.fallback_suggestion_id === "string" &&
+      body.fallback_suggestion_id &&
+      !orderedIds.includes(body.fallback_suggestion_id)
+    ) {
+      orderedIds.push(body.fallback_suggestion_id);
+    }
+
+    const items: Array<{
+      suggestion_id: string;
+      locale: string;
+      crate: string;
+      key: string;
+      value: string;
+      author: string;
+      author_id: string;
+      reviewer: string;
+    }> = [];
+    const staleIds: string[] = [];
+
+    for (const id of orderedIds) {
+      const rec = await getSuggestion(env, id);
+      if (!rec || rec.locale !== body.locale || rec.status !== "applying") {
+        staleIds.push(id);
+        continue;
+      }
+      items.push({
+        suggestion_id: rec.id,
+        locale: rec.locale,
+        crate: rec.crate,
+        key: rec.key,
+        value: rec.suggested,
+        author: rec.authorName,
+        author_id: rec.authorId,
+        reviewer: rec.reviewerName ?? "reviewer",
+      });
+    }
+
+    if (staleIds.length > 0) {
+      await removeApprovedQueueIds(env, body.locale, staleIds);
+    }
+
+    return jsonResponse({ ok: true, locale: body.locale, items });
+  }
+
+  if (pathname === "/internal/apply-batch-result") {
+    const body = parsed as {
+      locale?: unknown;
+      pr_number?: unknown;
+      pr_url?: unknown;
+      commit_sha?: unknown;
+      results?: unknown;
+    };
+    if (typeof body.locale !== "string" || !isLocaleCode(body.locale) || !Array.isArray(body.results)) {
+      return jsonResponse({ error: "Invalid apply-batch-result payload" }, 400);
+    }
+
+    const prNumber = typeof body.pr_number === "number" ? body.pr_number : undefined;
+    const prUrl = typeof body.pr_url === "string" && body.pr_url ? body.pr_url : undefined;
+    const commitSha =
+      typeof body.commit_sha === "string" && body.commit_sha ? body.commit_sha : undefined;
+
+    const processedIds: string[] = [];
+    let updatedCount = 0;
+
+    for (const rawItem of body.results) {
+      if (!rawItem || typeof rawItem !== "object") {
+        continue;
+      }
+      const item = rawItem as { suggestion_id?: unknown; status?: unknown; error?: unknown };
+      if (typeof item.suggestion_id !== "string" || !item.suggestion_id) {
+        continue;
+      }
+      processedIds.push(item.suggestion_id);
+      const existing = await getSuggestion(env, item.suggestion_id);
+      if (!existing) {
+        continue;
+      }
+
+      const nextStatus =
+        item.status === "applied" || item.status === "unchanged" || item.status === "failed"
+          ? item.status
+          : "failed";
+
+      const updated: SuggestionRecord = {
+        ...existing,
+        status: nextStatus,
+        prNumber: prNumber ?? existing.prNumber,
+        prUrl: prUrl ?? existing.prUrl,
+        commitSha: commitSha ?? existing.commitSha,
+        error:
+          nextStatus === "failed"
+            ? typeof item.error === "string" && item.error
+              ? item.error
+              : "Workflow failed"
+            : undefined,
+        updatedAt: new Date().toISOString(),
+      };
+      await putSuggestion(env, updated);
+
+      if (nextStatus === "applied") {
+        await setEntryNotice(env, updated.locale, updated.entryId, {
+          suggestionId: updated.id,
+          status: "applied",
+          suggested: updated.suggested,
+          authorName: updated.authorName,
+          prNumber: updated.prNumber,
+        });
+        await trackPendingSuggestion(env, updated.locale, updated.id, false);
+      } else {
+        await clearEntryNotice(env, updated.locale, updated.entryId);
+        if (nextStatus === "unchanged") {
+          await trackPendingSuggestion(env, updated.locale, updated.id, false);
+        }
+      }
+
+      if (updated.channelId && updated.messageId) {
+        await editChannelMessage(
+          env,
+          updated.channelId,
+          updated.messageId,
+          buildSuggestionCard(updated, getUiCopy("en")),
+        );
+      }
+      updatedCount += 1;
+    }
+
+    if (processedIds.length > 0) {
+      await removeApprovedQueueIds(env, body.locale, processedIds);
+    }
+
+    return jsonResponse({ ok: true, updated: updatedCount });
   }
 
   if (pathname === "/internal/apply-result") {

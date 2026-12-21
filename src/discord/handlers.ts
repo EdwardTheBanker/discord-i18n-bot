@@ -7,6 +7,7 @@ import {
 import {
   checkAndSetCooldown,
   clearEntryNotice,
+  enqueueApprovedSuggestion,
   getCatalog,
   getDraft,
   getEntryNotice,
@@ -682,6 +683,7 @@ async function triggerApplyInBackground(
   reviewerName: string,
 ): Promise<void> {
   try {
+    await enqueueApprovedSuggestion(env, record.locale, record.id);
     await triggerApplyDispatch(env, {
       suggestion_id: record.id,
       locale: record.locale,

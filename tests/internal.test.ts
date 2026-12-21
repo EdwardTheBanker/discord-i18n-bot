@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearMemoryCache, getCatalog, getSuggestion, putSuggestion } from "../src/catalog/store";
+import {
+  clearMemoryCache,
+  enqueueApprovedSuggestion,
+  getApprovedQueueIds,
+  getCatalog,
+  getSuggestion,
+  putSuggestion,
+} from "../src/catalog/store";
 import { handleInternalRequest, verifyHmacRequest } from "../src/internal/routes";
 import type { Env, SuggestionRecord } from "../src/types";
 
@@ -184,5 +191,89 @@ describe("internal HMAC routes", () => {
     const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
     expect(sentBody.allowed_mentions).toEqual({ parse: [], users: ["111"] });
     expect(sentBody.content).toContain("#55");
+  });
+
+  it("claims queued approved suggestions in batch and applies batch results to all cards", async () => {
+    const env = makeEnv();
+    for (const [id, key, val] of [
+      ["s1", "game.menu.shortcuts", "Atalhos"],
+      ["s2", "game.menu.rerun_setup", "Refazer configuração"],
+    ] as const) {
+      await putSuggestion(env, {
+        id,
+        locale: "pt_BR",
+        crate: "feature-game",
+        key,
+        entryId: id + "entry",
+        context: "Menu",
+        en: key,
+        current: key,
+        suggested: val,
+        reason: "",
+        authorId: "111",
+        authorName: "w2eye",
+        channelId: "chan-translations",
+        messageId: "msg-" + id,
+        status: "applying",
+        reviewerId: "222",
+        reviewerName: "edward",
+        createdAt: "2026-12-21T20:00:00Z",
+        updatedAt: "2026-12-21T20:00:00Z",
+      });
+      await enqueueApprovedSuggestion(env, "pt_BR", id);
+    }
+
+    const ts = String(Math.floor(Date.now() / 1000));
+    const claimBody = JSON.stringify({ locale: "pt_BR" });
+    const claimResp = await handleInternalRequest(
+      new Request("https://worker.test/internal/claim-batch", {
+        method: "POST",
+        headers: {
+          "X-Irori-Timestamp": ts,
+          "X-Irori-Signature": await signBody(env.CALLBACK_SECRET, ts, claimBody),
+        },
+        body: claimBody,
+      }),
+      env,
+      "/internal/claim-batch",
+    );
+    expect(claimResp.status).toBe(200);
+    const claimed = (await claimResp.json()) as { items: Array<{ suggestion_id: string }> };
+    expect(claimed.items.map((i) => i.suggestion_id)).toEqual(["s1", "s2"]);
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ id: "msg-ok", channel_id: "chan-translations" }), {
+          status: 200,
+        }),
+    );
+
+    const resultBody = JSON.stringify({
+      locale: "pt_BR",
+      pr_number: 924,
+      pr_url: "https://github.com/irori-app/irori/pull/924",
+      commit_sha: "abc123",
+      results: [
+        { suggestion_id: "s1", status: "applied" },
+        { suggestion_id: "s2", status: "applied" },
+      ],
+    });
+    const resResp = await handleInternalRequest(
+      new Request("https://worker.test/internal/apply-batch-result", {
+        method: "POST",
+        headers: {
+          "X-Irori-Timestamp": ts,
+          "X-Irori-Signature": await signBody(env.CALLBACK_SECRET, ts, resultBody),
+        },
+        body: resultBody,
+      }),
+      env,
+      "/internal/apply-batch-result",
+    );
+    expect(resResp.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((await getSuggestion(env, "s1"))?.status).toBe("applied");
+    expect((await getSuggestion(env, "s2"))?.prNumber).toBe(924);
+    expect(await getApprovedQueueIds(env, "pt_BR")).toEqual([]);
   });
 });
