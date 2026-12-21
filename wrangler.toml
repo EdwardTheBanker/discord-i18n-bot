@@ -1,0 +1,19 @@
+name = "irori-discord-i18n-bot"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+[[kv_namespaces]]
+binding = "I18N_KV"
+id = "54a47f31e3f645f5a4a801e22ac976af"
+
+[vars]
+GITHUB_REPO = "irori-app/irori"
+COOLDOWN_SECONDS = "30"
+# Default #translations channel ID where review cards and merge notices are posted
+DISCORD_DEFAULT_CHANNEL_ID = ""
+# Comma-separated Discord role IDs allowed to approve/reject any language
+REVIEWER_ROLE_IDS = ""
+# Optional JSON map of locale -> Discord channel/thread ID, e.g. {"pt_BR":"1234567890"}
+LOCALE_CHANNEL_MAP = "{}"
+# Optional JSON map of locale -> comma-separated or array of reviewer role IDs, e.g. {"ja":["123456"]}
+LOCALE_REVIEWER_ROLE_MAP = "{}"
