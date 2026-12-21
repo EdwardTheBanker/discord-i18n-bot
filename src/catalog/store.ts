@@ -1,4 +1,5 @@
 import type {
+  ActiveEntryNotice,
   CatalogBundle,
   CatalogEntry,
   DraftRecord,
@@ -47,6 +48,10 @@ function pendingIndexKey(locale: LocaleCode): string {
 
 function stickyPanelKey(channelId: string): string {
   return `sticky_panel:${channelId}`;
+}
+
+function entryNoticeKey(locale: LocaleCode, entryId: string): string {
+  return `entry_notice:${locale}:${entryId}`;
 }
 
 export function clearMemoryCache(): void {
@@ -153,6 +158,34 @@ export async function setStickyPanelMessageId(
   messageId: string,
 ): Promise<void> {
   await env.I18N_KV.put(stickyPanelKey(channelId), messageId);
+}
+
+export async function getEntryNotice(
+  env: Env,
+  locale: LocaleCode,
+  entryId: string,
+): Promise<ActiveEntryNotice | null> {
+  const raw = await env.I18N_KV.get(entryNoticeKey(locale, entryId), "json");
+  return (raw as ActiveEntryNotice | null) ?? null;
+}
+
+export async function setEntryNotice(
+  env: Env,
+  locale: LocaleCode,
+  entryId: string,
+  notice: ActiveEntryNotice,
+): Promise<void> {
+  await env.I18N_KV.put(entryNoticeKey(locale, entryId), JSON.stringify(notice), {
+    expirationTtl: 30 * 24 * 60 * 60,
+  });
+}
+
+export async function clearEntryNotice(
+  env: Env,
+  locale: LocaleCode,
+  entryId: string,
+): Promise<void> {
+  await env.I18N_KV.delete(entryNoticeKey(locale, entryId));
 }
 
 export async function checkAndSetCooldown(env: Env, userId: string): Promise<number> {

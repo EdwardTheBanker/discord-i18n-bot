@@ -1,7 +1,9 @@
 import {
+  clearEntryNotice,
   getSuggestion,
   putCatalog,
   putSuggestion,
+  setEntryNotice,
   trackPendingSuggestion,
 } from "../catalog/store";
 import { editChannelMessage, postChannelMessage } from "../discord/api";
@@ -149,8 +151,20 @@ export async function handleInternalRequest(
     };
     await putSuggestion(env, updated);
 
-    if (nextStatus === "applied" || nextStatus === "unchanged") {
+    if (nextStatus === "applied") {
+      await setEntryNotice(env, updated.locale, updated.entryId, {
+        suggestionId: updated.id,
+        status: "applied",
+        suggested: updated.suggested,
+        authorName: updated.authorName,
+        prNumber: updated.prNumber,
+      });
       await trackPendingSuggestion(env, updated.locale, updated.id, false);
+    } else if (nextStatus === "unchanged" || nextStatus === "failed") {
+      await clearEntryNotice(env, updated.locale, updated.entryId);
+      if (nextStatus === "unchanged") {
+        await trackPendingSuggestion(env, updated.locale, updated.id, false);
+      }
     }
 
     if (updated.channelId && updated.messageId) {

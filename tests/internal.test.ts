@@ -13,6 +13,9 @@ class MemoryKv {
   async put(key: string, value: string): Promise<void> {
     this.store.set(key, value);
   }
+  async delete(key: string): Promise<void> {
+    this.store.delete(key);
+  }
 }
 
 async function signBody(secret: string, ts: string, rawBody: string): Promise<string> {

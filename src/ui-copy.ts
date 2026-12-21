@@ -35,6 +35,8 @@ export interface UiCopy {
   searchSelectHeader: string;
   previewTitle: string;
   previewPlaceholderWarning: string;
+  existingPendingNotice: string;
+  existingPrNotice: string;
   suggestModalTitle: string;
   suggestInputLabel: string;
   suggestInputDesc: string;
@@ -107,6 +109,8 @@ const EN: UiCopy = {
   searchSelectHeader: "Matches in **{lang}** for `{query}` (click one to edit):",
   previewTitle: "Preview ({lang})",
   previewPlaceholderWarning: "Keep untouched (do not translate): {tokens}",
+  existingPendingNotice: "Already pending review by @{author}: \"{text}\"",
+  existingPrNotice: "Already approved in Draft PR #{prNumber}: \"{text}\"",
   suggestModalTitle: "Edit ({lang})",
   suggestInputLabel: "New translation",
   suggestInputDesc: "Edit the text below and submit for maintainer review.",
@@ -179,6 +183,8 @@ const PT_BR: Partial<UiCopy> = {
   searchSelectHeader: "Resultados em **{lang}** para `{query}` (clique para editar):",
   previewTitle: "Prévia ({lang})",
   previewPlaceholderWarning: "Mantenha assim (não traduza): {tokens}",
+  existingPendingNotice: "Já existe sugestão pendente de @{author}: \"{text}\"",
+  existingPrNotice: "Já aprovada no Draft PR #{prNumber}: \"{text}\"",
   suggestModalTitle: "Editar ({lang})",
   suggestInputLabel: "Nova tradução",
   suggestInputDesc: "Ajuste o texto abaixo e envie para revisão.",

@@ -6,14 +6,17 @@ import {
 } from "../catalog/search";
 import {
   checkAndSetCooldown,
+  clearEntryNotice,
   getCatalog,
   getDraft,
+  getEntryNotice,
   getPendingIds,
   getStickyPanelMessageId,
   getSuggestion,
   getUserLocale,
   putDraft,
   putSuggestion,
+  setEntryNotice,
   setStickyPanelMessageId,
   setUserLocale,
   trackPendingSuggestion,
@@ -28,6 +31,7 @@ import { listOpenCommunityPrs, triggerApplyDispatch } from "../github/client";
 import { canReviewLocale, isServerAdmin } from "../review/permissions";
 import { resolveTargetChannelId } from "../review/routing";
 import type {
+  ActiveEntryNotice,
   CatalogEntry,
   DiscordButton,
   DiscordInteraction,
@@ -240,6 +244,7 @@ function buildReadOnlyContextMarkdown(
   enText: string,
   currentText: string,
   areaLabel: string,
+  existingNotice?: ActiveEntryNotice | null,
 ): string {
   const langLabel = formatLocaleLabel(locale);
   const placeholders = extractPlaceholders(enText);
@@ -247,6 +252,19 @@ function buildReadOnlyContextMarkdown(
     `**🇬🇧 English:** ${clipText(enText, 600)}`,
     `**${langLabel}:** ${clipText(currentText, 600)}`,
   ];
+  if (existingNotice && existingNotice.suggested !== currentText) {
+    const noticeLine =
+      existingNotice.status === "applied" && existingNotice.prNumber
+        ? formatCopy(copy.existingPrNotice, {
+            prNumber: existingNotice.prNumber,
+            text: clipText(existingNotice.suggested, 180),
+          })
+        : formatCopy(copy.existingPendingNotice, {
+            author: existingNotice.authorName,
+            text: clipText(existingNotice.suggested, 180),
+          });
+    lines.push(`ℹ️ ${noticeLine}`);
+  }
   if (placeholders.length > 0) {
     const tokens = placeholders.map((p) => `\`{${p}}\``).join(", ");
     lines.push(`⚠️ ${formatCopy(copy.previewPlaceholderWarning, { tokens })}`);
@@ -265,6 +283,7 @@ function buildSuggestModal(
   prefillReason = "",
   customIdOverride?: string,
   titleOverride?: string,
+  existingNotice?: ActiveEntryNotice | null,
 ): DiscordInteractionResponse {
   const langLabel = formatLocaleLabel(locale);
   const contextMd = buildReadOnlyContextMarkdown(
@@ -273,6 +292,7 @@ function buildSuggestModal(
     entry.e,
     entry.v,
     `${formatEntryArea(entry)} • ${entry.k}`,
+    existingNotice,
   );
 
   return {
@@ -411,6 +431,12 @@ async function publishNewSuggestion(
   const posted = await postChannelMessage(env, channelId, buildSuggestionCard(record, getUiCopy("en")));
   record.messageId = posted.id;
   await putSuggestion(env, record);
+  await setEntryNotice(env, locale, entry.id, {
+    suggestionId,
+    status: "pending",
+    suggested: normalizedValue,
+    authorName: actor.name,
+  });
   await trackPendingSuggestion(env, locale, suggestionId, true);
   ctx.waitUntil(refreshStickyPanel(env, channelId));
 
@@ -507,7 +533,8 @@ async function handleTranslateCommand(
   // Exact autocomplete choice opens the editor modal directly (1 step, no preview hop!).
   const directEntry = catalog.byId.get(textParam);
   if (directEntry) {
-    return buildSuggestModal(copy, locale, directEntry, directEntry.v);
+    const notice = await getEntryNotice(env, locale, directEntry.id);
+    return buildSuggestModal(copy, locale, directEntry, directEntry.v, "", undefined, undefined, notice);
   }
 
   // Fallback when user hit Enter without picking an autocomplete option.
@@ -518,7 +545,8 @@ async function handleTranslateCommand(
     );
   }
   if (matches.length === 1 && matches[0]) {
-    return buildSuggestModal(copy, locale, matches[0].entry, matches[0].entry.v);
+    const notice = await getEntryNotice(env, locale, matches[0].entry.id);
+    return buildSuggestModal(copy, locale, matches[0].entry, matches[0].entry.v, "", undefined, undefined, notice);
   }
   return {
     type: RESPONSE_CHANNEL_MESSAGE,
@@ -761,7 +789,8 @@ async function handleComponent(
       return ephemeralText(`❌ ${copy.errNotFound}`);
     }
     // Opens the editor modal directly with read-only EN/Current/placeholder context!
-    return buildSuggestModal(copy, locale, entry, entry.v);
+    const notice = await getEntryNotice(env, locale, entry.id);
+    return buildSuggestModal(copy, locale, entry, entry.v, "", undefined, undefined, notice);
   }
 
   if (customId.startsWith("preview:edit:")) {
@@ -774,7 +803,8 @@ async function handleComponent(
     if (!entry) {
       return ephemeralText(`❌ ${copy.errNotFound}`);
     }
-    return buildSuggestModal(copy, locale, entry, entry.v);
+    const notice = await getEntryNotice(env, locale, entry.id);
+    return buildSuggestModal(copy, locale, entry, entry.v, "", undefined, undefined, notice);
   }
 
   if (customId.startsWith("draft:fix:")) {
@@ -863,6 +893,7 @@ async function handleComponent(
         updatedAt: new Date().toISOString(),
       };
       await putSuggestion(env, cancelled);
+      await clearEntryNotice(env, record.locale, record.entryId);
       await trackPendingSuggestion(env, record.locale, record.id, false);
       if (record.channelId && record.messageId) {
         await deleteChannelMessage(env, record.channelId, record.messageId);
@@ -1182,6 +1213,12 @@ async function handleModalSubmit(
       updatedAt: new Date().toISOString(),
     };
     await putSuggestion(env, updated);
+    await setEntryNotice(env, updated.locale, updated.entryId, {
+      suggestionId: updated.id,
+      status: "pending",
+      suggested: updated.suggested,
+      authorName: updated.authorName,
+    });
     if (updated.channelId && updated.messageId) {
       await editChannelMessage(
         env,
@@ -1291,6 +1328,7 @@ async function handleModalSubmit(
       updatedAt: new Date().toISOString(),
     };
     await putSuggestion(env, rejected);
+    await clearEntryNotice(env, rejected.locale, rejected.entryId);
     await trackPendingSuggestion(env, rejected.locale, rejected.id, false);
     await editChannelMessage(
       env,

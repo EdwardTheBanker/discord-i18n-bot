@@ -91,6 +91,14 @@ export interface DraftRecord {
   autoFixedToToken?: string;
 }
 
+export interface ActiveEntryNotice {
+  suggestionId: string;
+  status: "pending" | "applied";
+  suggested: string;
+  authorName: string;
+  prNumber?: number;
+}
+
 export interface ApplyResultPayload {
   suggestion_id: string;
   locale: LocaleCode;

@@ -15,6 +15,9 @@ class MemoryKv {
   async put(key: string, value: string): Promise<void> {
     this.store.set(key, value);
   }
+  async delete(key: string): Promise<void> {
+    this.store.delete(key);
+  }
 }
 
 function makeEnv(): Env {
@@ -280,6 +283,25 @@ describe("Discord interaction flows (v3 streamlined UX)", () => {
     expect(cancelMineId.startsWith("author:cancel:")).toBe(true);
 
     const suggestionId = editMineId.split(":")[2]!;
+
+    // Another contributor opening the same entry sees the inline pending notice inside TextDisplay
+    const secondUserModal = await handleInteraction(
+      env,
+      {
+        id: "5b",
+        application_id: "app",
+        type: 3,
+        token: "t",
+        locale: "pt-BR",
+        member: { user: { id: "u2", username: "joao" }, roles: [], permissions: "0" },
+        data: { custom_id: "search:pick:pt_BR", values: ["111111111111"] },
+      },
+      ctx,
+    );
+    expect(secondUserModal.type).toBe(9);
+    const secondModalTop = (secondUserModal.data as { components: DiscordModalTopComponent[] })
+      .components[0] as { content: string };
+    expect(secondModalTop.content).toContain("Já existe sugestão pendente de @maria");
 
     // Another user cannot edit maria's suggestion
     const otherDenied = await handleInteraction(
