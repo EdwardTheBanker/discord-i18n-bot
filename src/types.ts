@@ -114,9 +114,10 @@ export interface Env {
   DISCORD_PUBLIC_KEY: string;
   DISCORD_APP_ID: string;
   DISCORD_BOT_TOKEN: string;
-  GITHUB_APP_ID: string;
-  GITHUB_APP_PRIVATE_KEY: string;
-  GITHUB_INSTALLATION_ID: string;
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
+  GITHUB_INSTALLATION_ID?: string;
+  GITHUB_TOKEN?: string;
   CALLBACK_SECRET: string;
   GITHUB_REPO: string;
   COOLDOWN_SECONDS?: string;

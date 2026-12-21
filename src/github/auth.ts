@@ -104,33 +104,44 @@ export async function createGitHubAppJwt(appId: string, privateKeyPem: string): 
 }
 
 export async function getGitHubInstallationToken(env: Env): Promise<string> {
-  if (cachedToken && cachedToken.expiresAtMs - TOKEN_REFRESH_BUFFER_MS > Date.now()) {
-    return cachedToken.token;
-  }
-  const jwt = await createGitHubAppJwt(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY);
-  const resp = await fetch(
-    `${GITHUB_API_BASE}/app/installations/${env.GITHUB_INSTALLATION_ID}/access_tokens`,
-    {
-      method: "POST",
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${jwt}`,
-        "User-Agent": "irori-discord-i18n-bot",
-        "X-GitHub-Api-Version": "2022-11-28",
+  if (env.GITHUB_APP_ID && env.GITHUB_APP_PRIVATE_KEY && env.GITHUB_INSTALLATION_ID) {
+    if (cachedToken && cachedToken.expiresAtMs - TOKEN_REFRESH_BUFFER_MS > Date.now()) {
+      return cachedToken.token;
+    }
+    const jwt = await createGitHubAppJwt(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY);
+    const resp = await fetch(
+      `${GITHUB_API_BASE}/app/installations/${env.GITHUB_INSTALLATION_ID}/access_tokens`,
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${jwt}`,
+          "User-Agent": "irori-discord-i18n-bot",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+        signal: AbortSignal.timeout(15_000),
       },
-      signal: AbortSignal.timeout(15_000),
-    },
-  );
-  if (!resp.ok) {
-    const err = await resp.text().catch(() => "");
-    throw new Error(`GitHub App token request failed (${resp.status}): ${err}`);
+    );
+    if (!resp.ok) {
+      const err = await resp.text().catch(() => "");
+      throw new Error(`GitHub App token request failed (${resp.status}): ${err}`);
+    }
+    const data = (await resp.json()) as { token: string; expires_at: string };
+    cachedToken = {
+      token: data.token,
+      expiresAtMs: Date.parse(data.expires_at) || Date.now() + 50 * 60 * 1000,
+    };
+    return data.token;
   }
-  const data = (await resp.json()) as { token: string; expires_at: string };
-  cachedToken = {
-    token: data.token,
-    expiresAtMs: Date.parse(data.expires_at) || Date.now() + 50 * 60 * 1000,
-  };
-  return data.token;
+
+  const pat = env.GITHUB_TOKEN?.trim();
+  if (pat) {
+    return pat;
+  }
+
+  throw new Error(
+    "Missing GitHub credentials: configure either GITHUB_APP_ID/GITHUB_APP_PRIVATE_KEY/GITHUB_INSTALLATION_ID or GITHUB_TOKEN.",
+  );
 }
 
 export function resetGitHubTokenCache(): void {
