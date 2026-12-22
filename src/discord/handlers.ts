@@ -896,7 +896,7 @@ async function handleComponent(
       );
     }
 
-    if (action === "cancel") {
+    if (action === "cancel" || action === "card_cancel") {
       const cancelled: SuggestionRecord = {
         ...record,
         status: "rejected",
@@ -911,6 +911,9 @@ async function handleComponent(
       if (record.channelId && record.messageId) {
         await deleteChannelMessage(env, record.channelId, record.messageId);
         await maybeClearStickyPanel(env, record.channelId);
+      }
+      if (action === "card_cancel") {
+        return ephemeralText(`🗑️ ${copy.cancelledOwnOk}`);
       }
       return {
         type: RESPONSE_UPDATE_MESSAGE,

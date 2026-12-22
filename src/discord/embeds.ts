@@ -327,6 +327,7 @@ export function buildSuggestionCard(
         { type: 2, style: 3, label: `✅ ${copy.btnApprove}`, custom_id: `rev:approve:${record.id}` },
         { type: 2, style: 1, label: `✏️ ${copy.btnEditApprove}`, custom_id: `rev:edit:${record.id}` },
         { type: 2, style: 4, label: `❌ ${copy.btnReject}`, custom_id: `rev:reject:${record.id}` },
+        { type: 2, style: 2, label: "🗑️", custom_id: `author:card_cancel:${record.id}` },
       ],
     });
   } else if (record.status === "failed") {

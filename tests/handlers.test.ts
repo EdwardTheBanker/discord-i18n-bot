@@ -374,4 +374,77 @@ describe("Discord interaction flows (v3 streamlined UX)", () => {
     expect((cancelTooLate.data as { content: string }).content).toContain("🔒");
     expect(fetchMock).toHaveBeenCalled();
   });
+
+  it("allows author to delete own pending card directly via the card's 🗑️ button and blocks others", async () => {
+    const env = makeEnv();
+    await seedPtBr(env);
+    const { ctx, pending } = makeCtx();
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ id: "msg-card-del", channel_id: "chan-translations" }), {
+          status: 200,
+        }),
+    );
+
+    const submitOk = await handleInteraction(
+      env,
+      {
+        id: "20",
+        application_id: "app",
+        type: 5,
+        token: "t",
+        locale: "pt-BR",
+        member: { user: { id: "u1", username: "maria" }, roles: [], permissions: "0" },
+        data: {
+          custom_id: "modal:suggest:pt_BR:111111111111",
+          components: [
+            { type: 18, component: { type: 4, custom_id: "value", value: "Falha ao abrir {name}" } },
+          ],
+        },
+      },
+      ctx,
+    );
+    await Promise.all(pending);
+
+    const postedCard = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    const cardCancelBtn = postedCard.components[0].components[3];
+    expect(cardCancelBtn.custom_id.startsWith("author:card_cancel:")).toBe(true);
+    const suggestionId = cardCancelBtn.custom_id.split(":")[2]!;
+
+    // Another member cannot delete maria's card
+    const denied = await handleInteraction(
+      env,
+      {
+        id: "21",
+        application_id: "app",
+        type: 3,
+        token: "t",
+        member: { user: { id: "u999", username: "other" }, roles: [], permissions: "0" },
+        data: { custom_id: cardCancelBtn.custom_id },
+      },
+      ctx,
+    );
+    expect(denied.type).toBe(4);
+    expect((denied.data as { content: string }).content).toContain("🔒");
+
+    // Author deletes own pending card from the public card button
+    const deleted = await handleInteraction(
+      env,
+      {
+        id: "22",
+        application_id: "app",
+        type: 3,
+        token: "t",
+        locale: "pt-BR",
+        member: { user: { id: "u1", username: "maria" }, roles: [], permissions: "0" },
+        data: { custom_id: cardCancelBtn.custom_id },
+      },
+      ctx,
+    );
+    expect(deleted.type).toBe(4);
+    expect((deleted.data as { content: string }).content).toContain("cancelada");
+    expect((await getSuggestion(env, suggestionId))?.status).toBe("rejected");
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true);
+  });
 });
