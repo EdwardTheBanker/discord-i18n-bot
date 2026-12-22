@@ -2,6 +2,9 @@ name = "irori-discord-i18n-bot"
 main = "src/index.ts"
 compatibility_date = "2025-04-01"
 
+[triggers]
+crons = ["*/15 * * * *"]
+
 [[kv_namespaces]]
 binding = "I18N_KV"
 id = "54a47f31e3f645f5a4a801e22ac976af"
@@ -9,10 +12,18 @@ id = "54a47f31e3f645f5a4a801e22ac976af"
 [vars]
 GITHUB_REPO = "irori-app/irori"
 COOLDOWN_SECONDS = "30"
+GUILD_ID = "1577766842548883587"
 # Default #translations channel ID where review cards and merge notices are posted
 DISCORD_DEFAULT_CHANNEL_ID = "1577768174143803463"
+# #general channel ID for batched community translation shout-outs
+GENERAL_CHANNEL_ID = "1577768492592005331"
 # Ideas channel ID suggested when a contributor's language isn't supported yet
 IDEAS_CHANNEL_ID = "1577768136365838387"
+# 🌍 Translator role granted after TRANSLATOR_ROLE_MIN_APPROVED accepted edits
+TRANSLATOR_ROLE_ID = "1577767624152973452"
+TRANSLATOR_ROLE_MIN_APPROVED = "5"
+SHOUTOUT_DEBOUNCE_MINUTES = "15"
+SHOUTOUT_COOLDOWN_HOURS = "6"
 # Comma-separated Discord role IDs allowed to approve/reject any language
 REVIEWER_ROLE_IDS = "1577767215175041076,1577767537683341556"
 # Optional JSON map of locale -> Discord channel/thread ID, e.g. {"pt_BR":"1234567890"}

@@ -1,5 +1,5 @@
 import { formatEntryArea } from "../catalog/search";
-import { formatLocaleLabel, LOCALES } from "../locales";
+import { formatLocaleLabel, getLocaleInfo, LOCALES } from "../locales";
 import type {
   CatalogEntry,
   DiscordActionRow,
@@ -8,7 +8,9 @@ import type {
   DiscordSelectOption,
   LocaleCode,
   MergeSummaryPayload,
+  ShoutoutQueueState,
   SuggestionRecord,
+  TranslatorStatsMap,
 } from "../types";
 import { formatCopy, type UiCopy } from "../ui-copy";
 import { extractPlaceholders } from "../validation/i18n";
@@ -62,18 +64,55 @@ export function buildLanguageSelectOptions(
   return options;
 }
 
-export function buildWelcomePanel(copy: UiCopy): DiscordMessagePayload {
+const RANK_EMOJIS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣"] as const;
+
+export function buildWelcomePanel(
+  copy: UiCopy,
+  stats?: TranslatorStatsMap,
+  roleThreshold = 5,
+): DiscordMessagePayload {
+  const descriptionLines = [
+    copy.panelDesc,
+    "",
+    "1️⃣ Click **Suggest translation** below",
+    "2️⃣ Search a few words you saw in the app",
+    "3️⃣ Pick the line, type a better version, and send it",
+    "",
+    "We'll review it and add it to the app. Just leave words in `{brackets}` like `{name}` as they are.",
+  ];
+
+  const sorted = Object.values(stats ?? {})
+    .filter((entry) => entry.count > 0)
+    .sort((a, b) => b.count - a.count || a.username.localeCompare(b.username))
+    .slice(0, 5);
+
+  if (sorted.length > 0) {
+    descriptionLines.push("", "🏆 **Top Translators**");
+    for (let i = 0; i < sorted.length; i += 1) {
+      const entry = sorted[i]!;
+      const medal = RANK_EMOJIS[i] ?? "•";
+      const flags = entry.locales
+        .slice(0, 4)
+        .map((code) => getLocaleInfo(code).flag)
+        .join(" ");
+      const roleStar = entry.roleGranted ? " 🌍" : "";
+      descriptionLines.push(
+        `${medal} **@${entry.username}**${roleStar} · **${entry.count}** ${flags}`.trim(),
+      );
+    }
+    descriptionLines.push(
+      `-# Reach ${roleThreshold} accepted edits to unlock the 🌍 Translator role!`,
+    );
+  } else {
+    descriptionLines.push(
+      "",
+      `🏆 **Top Translators** — Be the first! Reach ${roleThreshold} accepted edits to unlock the 🌍 Translator role!`,
+    );
+  }
+
   const embed: DiscordEmbed = {
     title: `🌍 ${copy.panelTitle}`,
-    description: [
-      copy.panelDesc,
-      "",
-      "1️⃣ Click **Suggest translation** below",
-      "2️⃣ Search a few words you saw in the app",
-      "3️⃣ Pick the line, type a better version, and send it",
-      "",
-      "We'll review it and add it to the app. Just leave words in `{brackets}` like `{name}` as they are.",
-    ].join("\n"),
+    description: descriptionLines.join("\n"),
     color: COLOR_BRAND,
   };
   const row: DiscordActionRow = {
@@ -364,5 +403,93 @@ export function buildMergedNotice(
       parse: [],
       users: mentionIds.slice(0, 50),
     },
+  };
+}
+
+const SHOUTOUT_OPENERS = [
+  { title: "🌍✨ **Fresh translations just landed!**", lead: "Big high-five to" },
+  { title: "🎉 **Our translators are on fire!**", lead: "Huge thanks to" },
+  { title: "🔥 **Irori just got even cozier!**", lead: "Shout-out to" },
+] as const;
+
+export function buildGeneralShoutout(
+  state: ShoutoutQueueState,
+  translationsChannelId?: string,
+): DiscordMessagePayload {
+  const opener = SHOUTOUT_OPENERS[state.variantIndex % SHOUTOUT_OPENERS.length]!;
+  const authors = Object.values(state.authors).sort((a, b) => b.count - a.count);
+  const mentionIds = authors
+    .map((a) => a.userId)
+    .filter((id) => /^\d+$/.test(id))
+    .slice(0, 50);
+
+  const authorMentions = authors.map((a) =>
+    /^\d+$/.test(a.userId) ? `<@${a.userId}>` : `**@${a.username}**`,
+  );
+  const authorList =
+    authorMentions.length > 0 ? authorMentions.join(", ") : "our awesome community";
+
+  const phraseWord = state.totalCount === 1 ? "phrase" : "phrases";
+  let langText = "";
+  if (state.locales.length === 1) {
+    langText = `in ${formatLocaleLabel(state.locales[0]!)}`;
+  } else if (state.locales.length > 1) {
+    const flags = state.locales
+      .slice(0, 8)
+      .map((code) => getLocaleInfo(code).flag)
+      .join(" ");
+    langText = `across ${flags}`;
+  }
+
+  const lines = [
+    opener.title,
+    "",
+    `${opener.lead} ${authorList} for polishing **${state.totalCount} ${phraseWord}** ${langText}! 🙌`.replace(
+      /\s+!/g,
+      "!",
+    ),
+  ];
+
+  const newRoleIds = state.newlyGrantedRoleUserIds.filter((id) => /^\d+$/.test(id)).slice(0, 20);
+  if (newRoleIds.length > 0) {
+    const label = newRoleIds.length === 1 ? "Translator" : "Translators";
+    lines.push(
+      `🏅 Welcome our newest 🌍 ${label}: ${newRoleIds.map((id) => `<@${id}>`).join(", ")}!`,
+    );
+  }
+
+  const channelMention = translationsChannelId ? `<#${translationsChannelId}>` : "**#translations**";
+  lines.push(
+    "",
+    `Spot a weird button or funny wording in Irori? Hop into ${channelMention} and tap **Suggest translation** — it takes like 10 seconds! 🚀`,
+  );
+
+  return {
+    content: lines.join("\n"),
+    allowed_mentions: {
+      parse: [],
+      users: Array.from(new Set([...mentionIds, ...newRoleIds])).slice(0, 50),
+    },
+  };
+}
+
+export function buildRejectionDm(
+  record: SuggestionRecord,
+  translationsChannelId?: string,
+): DiscordMessagePayload {
+  const langLabel = formatLocaleLabel(record.locale);
+  const channelMention = translationsChannelId ? `<#${translationsChannelId}>` : "**#translations**";
+  const reason = (record.rejectReason ?? "").trim();
+  const lines = [
+    "Hey! Thanks for helping translate Irori 🌍",
+    `Your suggestion for \`${record.key}\` (${langLabel}) wasn't added this time.`,
+  ];
+  if (reason) {
+    lines.push(`**Note:** ${clipField(reason, 300)}`);
+  }
+  lines.push(`Feel free to send another try anytime in ${channelMention}! ✨`);
+  return {
+    content: lines.join("\n"),
+    allowed_mentions: { parse: [] },
   };
 }

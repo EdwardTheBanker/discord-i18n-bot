@@ -1,6 +1,7 @@
 import { handleInteraction } from "./discord/handlers";
 import { verifyDiscordSignature } from "./discord/verify";
 import { handleInternalRequest } from "./internal/routes";
+import { flushGeneralShoutoutIfReady } from "./recognition";
 import type { DiscordInteraction, Env } from "./types";
 
 function json(data: unknown, status = 200): Response {
@@ -49,5 +50,9 @@ export default {
     }
 
     return json({ error: "Not found" }, 404);
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(flushGeneralShoutoutIfReady(env));
   },
 };

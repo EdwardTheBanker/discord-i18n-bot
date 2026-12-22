@@ -14,12 +14,14 @@ import {
   getPendingIds,
   getStickyPanelMessageId,
   getSuggestion,
+  getTranslatorStats,
   getUserLocale,
   putDraft,
   putSuggestion,
   setEntryNotice,
   setStickyPanelMessageId,
   setUserLocale,
+  setWelcomePanelMessageId,
   trackPendingSuggestion,
 } from "../catalog/store";
 import {
@@ -56,16 +58,19 @@ import {
   editOriginalInteractionResponse,
   pinChannelMessage,
   postChannelMessage,
+  sendDirectMessage,
 } from "./api";
 import {
   buildLanguagePicker,
   buildLanguageSelectOptions,
   buildPreviewMessage,
+  buildRejectionDm,
   buildStickyPanel,
   buildSuggestionCard,
   buildWelcomePanel,
   MISSING_LANGUAGE_VALUE,
 } from "./embeds";
+import { getTranslatorRoleThreshold, maybeClearStickyPanel } from "../recognition";
 
 const INTERACTION_PONG = 1;
 const INTERACTION_COMMAND = 2;
@@ -667,7 +672,13 @@ async function handleTranslateSetupCommand(
   if (!channelId) {
     return ephemeralText("❌ Could not detect current channel.");
   }
-  const posted = await postChannelMessage(env, channelId, buildWelcomePanel(getUiCopy("en")));
+  const stats = await getTranslatorStats(env);
+  const posted = await postChannelMessage(
+    env,
+    channelId,
+    buildWelcomePanel(getUiCopy("en"), stats, getTranslatorRoleThreshold(env)),
+  );
+  await setWelcomePanelMessageId(env, channelId, posted.id);
   const pinned = await pinChannelMessage(env, channelId, posted.id);
   return ephemeralText(
     pinned
@@ -899,6 +910,7 @@ async function handleComponent(
       await trackPendingSuggestion(env, record.locale, record.id, false);
       if (record.channelId && record.messageId) {
         await deleteChannelMessage(env, record.channelId, record.messageId);
+        await maybeClearStickyPanel(env, record.channelId);
       }
       return {
         type: RESPONSE_UPDATE_MESSAGE,
@@ -1332,14 +1344,21 @@ async function handleModalSubmit(
     await putSuggestion(env, rejected);
     await clearEntryNotice(env, rejected.locale, rejected.entryId);
     await trackPendingSuggestion(env, rejected.locale, rejected.id, false);
-    await editChannelMessage(
-      env,
-      rejected.channelId,
-      rejected.messageId,
-      buildSuggestionCard(rejected, getUiCopy("en")),
-    );
+    if (rejected.channelId && rejected.messageId) {
+      await deleteChannelMessage(env, rejected.channelId, rejected.messageId);
+      ctx.waitUntil(maybeClearStickyPanel(env, rejected.channelId));
+    }
+    if (rejected.rejectReason && /^\d+$/.test(rejected.authorId)) {
+      ctx.waitUntil(
+        sendDirectMessage(
+          env,
+          rejected.authorId,
+          buildRejectionDm(rejected, env.DISCORD_DEFAULT_CHANNEL_ID?.trim()),
+        ),
+      );
+    }
 
-    return ephemeralText(`❌ Suggestion \`${rejected.id}\` rejected.`);
+    return ephemeralText(`🗑️ Suggestion \`${rejected.id}\` rejected and removed.`);
   }
 
   return ephemeralText("❌ Unknown modal submission.");

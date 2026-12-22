@@ -1,0 +1,213 @@
+import {
+  clearStickyPanelMessageId,
+  getShoutoutQueue,
+  getStickyPanelMessageId,
+  getTranslatorStats,
+  getWelcomePanelMessageId,
+  hasAnyPendingInChannel,
+  putShoutoutQueue,
+  putTranslatorStats,
+} from "./catalog/store";
+import {
+  assignGuildMemberRole,
+  deleteChannelMessage,
+  editChannelMessage,
+  postChannelMessage,
+} from "./discord/api";
+import { buildGeneralShoutout, buildWelcomePanel } from "./discord/embeds";
+import type { Env, SuggestionRecord, TranslatorStatsMap } from "./types";
+import { getUiCopy } from "./ui-copy";
+
+const DEFAULT_ROLE_THRESHOLD = 5;
+const DEFAULT_DEBOUNCE_MINUTES = 15;
+const DEFAULT_COOLDOWN_HOURS = 6;
+
+export function getTranslatorRoleThreshold(env: Env): number {
+  const parsed = Number.parseInt(env.TRANSLATOR_ROLE_MIN_APPROVED ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_ROLE_THRESHOLD;
+}
+
+function getDebounceMs(env: Env): number {
+  const parsed = Number.parseInt(env.SHOUTOUT_DEBOUNCE_MINUTES ?? "", 10);
+  const mins = Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_DEBOUNCE_MINUTES;
+  return mins * 60_000;
+}
+
+function getCooldownMs(env: Env): number {
+  const parsed = Number.parseInt(env.SHOUTOUT_COOLDOWN_HOURS ?? "", 10);
+  const hrs = Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_COOLDOWN_HOURS;
+  return hrs * 3_600_000;
+}
+
+export async function refreshWelcomePanel(
+  env: Env,
+  channelId: string,
+  statsOverride?: TranslatorStatsMap,
+): Promise<boolean> {
+  const welcomeMessageId = await getWelcomePanelMessageId(env, channelId);
+  if (!welcomeMessageId) {
+    return false;
+  }
+  try {
+    const stats = statsOverride ?? (await getTranslatorStats(env));
+    const threshold = getTranslatorRoleThreshold(env);
+    await editChannelMessage(
+      env,
+      channelId,
+      welcomeMessageId,
+      buildWelcomePanel(getUiCopy("en"), stats, threshold),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function maybeClearStickyPanel(env: Env, channelId: string): Promise<void> {
+  const hasPending = await hasAnyPendingInChannel(env);
+  if (hasPending) {
+    return;
+  }
+  const stickyId = await getStickyPanelMessageId(env, channelId);
+  if (!stickyId) {
+    return;
+  }
+  await deleteChannelMessage(env, channelId, stickyId);
+  await clearStickyPanelMessageId(env, channelId);
+}
+
+/**
+ * Credits newly applied suggestions in the persistent leaderboard, grants the
+ * `🌍 Translator` role at the configured milestone, updates the pinned welcome
+ * panel in place, and queues a batched shout-out for `#💬・general`.
+ */
+export async function recordApprovedSuggestions(
+  env: Env,
+  records: readonly SuggestionRecord[],
+  nowIso = new Date().toISOString(),
+): Promise<SuggestionRecord[]> {
+  const fresh = records.filter((rec) => !rec.credited);
+  if (fresh.length === 0) {
+    return [];
+  }
+
+  const stats = await getTranslatorStats(env);
+  const queue = await getShoutoutQueue(env);
+  const threshold = getTranslatorRoleThreshold(env);
+  const guildId = env.GUILD_ID?.trim();
+  const translatorRoleId = env.TRANSLATOR_ROLE_ID?.trim();
+
+  for (const rec of fresh) {
+    const existing = stats[rec.authorId] ?? {
+      userId: rec.authorId,
+      username: rec.authorName,
+      count: 0,
+      locales: [],
+      roleGranted: false,
+      updatedAt: nowIso,
+    };
+
+    existing.username = rec.authorName || existing.username;
+    existing.count += 1;
+    if (!existing.locales.includes(rec.locale)) {
+      existing.locales.push(rec.locale);
+    }
+    existing.updatedAt = nowIso;
+
+    let unlockedRole = false;
+    if (
+      !existing.roleGranted &&
+      existing.count >= threshold &&
+      guildId &&
+      translatorRoleId &&
+      /^\d+$/.test(rec.authorId)
+    ) {
+      const granted = await assignGuildMemberRole(env, guildId, rec.authorId, translatorRoleId);
+      if (granted) {
+        existing.roleGranted = true;
+        unlockedRole = true;
+      }
+    }
+
+    stats[rec.authorId] = existing;
+
+    // Add to batched #general shout-out queue
+    queue.totalCount += 1;
+    if (!queue.locales.includes(rec.locale)) {
+      queue.locales.push(rec.locale);
+    }
+    const qAuthor = queue.authors[rec.authorId] ?? {
+      userId: rec.authorId,
+      username: rec.authorName,
+      count: 0,
+      locales: [],
+    };
+    qAuthor.username = rec.authorName || qAuthor.username;
+    qAuthor.count += 1;
+    if (!qAuthor.locales.includes(rec.locale)) {
+      qAuthor.locales.push(rec.locale);
+    }
+    if (unlockedRole) {
+      qAuthor.unlockedRole = true;
+      if (!queue.newlyGrantedRoleUserIds.includes(rec.authorId)) {
+        queue.newlyGrantedRoleUserIds.push(rec.authorId);
+      }
+    }
+    queue.authors[rec.authorId] = qAuthor;
+    queue.lastApprovedAt = nowIso;
+  }
+
+  await putTranslatorStats(env, stats);
+  await putShoutoutQueue(env, queue);
+
+  // Refresh pinned welcome panel(s) in-place with updated leaderboard
+  const defaultChannelId = env.DISCORD_DEFAULT_CHANNEL_ID?.trim();
+  if (defaultChannelId) {
+    await refreshWelcomePanel(env, defaultChannelId, stats);
+  }
+
+  return fresh;
+}
+
+export async function flushGeneralShoutoutIfReady(
+  env: Env,
+  nowMs = Date.now(),
+): Promise<{ sent: boolean; reason?: string; count?: number }> {
+  const generalChannelId = env.GENERAL_CHANNEL_ID?.trim();
+  if (!generalChannelId) {
+    return { sent: false, reason: "no_general_channel" };
+  }
+
+  const queue = await getShoutoutQueue(env);
+  if (queue.totalCount <= 0 || !queue.lastApprovedAt) {
+    return { sent: false, reason: "empty_queue" };
+  }
+
+  const lastApprovedMs = Date.parse(queue.lastApprovedAt);
+  if (Number.isFinite(lastApprovedMs) && nowMs - lastApprovedMs < getDebounceMs(env)) {
+    return { sent: false, reason: "debounce_active" };
+  }
+
+  if (queue.lastSentAt) {
+    const lastSentMs = Date.parse(queue.lastSentAt);
+    if (Number.isFinite(lastSentMs) && nowMs - lastSentMs < getCooldownMs(env)) {
+      return { sent: false, reason: "cooldown_active" };
+    }
+  }
+
+  const payload = buildGeneralShoutout(queue, env.DISCORD_DEFAULT_CHANNEL_ID?.trim());
+  await postChannelMessage(env, generalChannelId, payload);
+
+  const sentCount = queue.totalCount;
+  await putShoutoutQueue(env, {
+    totalCount: 0,
+    authors: {},
+    locales: [],
+    newlyGrantedRoleUserIds: [],
+    lastApprovedAt: undefined,
+    lastSentAt: new Date(nowMs).toISOString(),
+    variantIndex: (queue.variantIndex + 1) % 3,
+  });
+
+  return { sent: true, count: sentCount };
+}

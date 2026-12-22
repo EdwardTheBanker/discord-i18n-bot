@@ -127,3 +127,41 @@ export async function deleteChannelMessage(
     return false;
   }
 }
+
+export async function assignGuildMemberRole(
+  env: Env,
+  guildId: string,
+  userId: string,
+  roleId: string,
+): Promise<boolean> {
+  try {
+    await discordRequest<unknown>(`/guilds/${guildId}/members/${userId}/roles/${roleId}`, {
+      method: "PUT",
+      botToken: env.DISCORD_BOT_TOKEN,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function sendDirectMessage(
+  env: Env,
+  userId: string,
+  payload: DiscordMessagePayload,
+): Promise<boolean> {
+  try {
+    const dm = await discordRequest<{ id: string }>(`/users/@me/channels`, {
+      method: "POST",
+      botToken: env.DISCORD_BOT_TOKEN,
+      body: { recipient_id: userId },
+    });
+    if (!dm?.id) {
+      return false;
+    }
+    await postChannelMessage(env, dm.id, payload);
+    return true;
+  } catch {
+    return false;
+  }
+}

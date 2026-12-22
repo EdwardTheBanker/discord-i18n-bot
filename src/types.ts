@@ -76,8 +76,38 @@ export interface SuggestionRecord {
   prUrl?: string;
   commitSha?: string;
   error?: string;
+  credited?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface TranslatorStatEntry {
+  userId: string;
+  username: string;
+  count: number;
+  locales: LocaleCode[];
+  roleGranted?: boolean;
+  updatedAt: string;
+}
+
+export type TranslatorStatsMap = Record<string, TranslatorStatEntry>;
+
+export interface ShoutoutAuthorSummary {
+  userId: string;
+  username: string;
+  count: number;
+  locales: LocaleCode[];
+  unlockedRole?: boolean;
+}
+
+export interface ShoutoutQueueState {
+  totalCount: number;
+  authors: Record<string, ShoutoutAuthorSummary>;
+  locales: LocaleCode[];
+  newlyGrantedRoleUserIds: string[];
+  lastApprovedAt?: string;
+  lastSentAt?: string;
+  variantIndex: number;
 }
 
 export interface DraftRecord {
@@ -131,8 +161,14 @@ export interface Env {
   CALLBACK_SECRET: string;
   GITHUB_REPO: string;
   COOLDOWN_SECONDS?: string;
+  GUILD_ID?: string;
   DISCORD_DEFAULT_CHANNEL_ID?: string;
+  GENERAL_CHANNEL_ID?: string;
   IDEAS_CHANNEL_ID?: string;
+  TRANSLATOR_ROLE_ID?: string;
+  TRANSLATOR_ROLE_MIN_APPROVED?: string;
+  SHOUTOUT_DEBOUNCE_MINUTES?: string;
+  SHOUTOUT_COOLDOWN_HOURS?: string;
   REVIEWER_ROLE_IDS?: string;
   LOCALE_CHANNEL_MAP?: string;
   LOCALE_REVIEWER_ROLE_MAP?: string;

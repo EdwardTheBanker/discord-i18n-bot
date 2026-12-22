@@ -1,0 +1,213 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  clearMemoryCache,
+  getShoutoutQueue,
+  getStickyPanelMessageId,
+  getTranslatorStats,
+  setStickyPanelMessageId,
+  setWelcomePanelMessageId,
+} from "../src/catalog/store";
+import { buildGeneralShoutout, buildRejectionDm, buildWelcomePanel } from "../src/discord/embeds";
+import {
+  flushGeneralShoutoutIfReady,
+  maybeClearStickyPanel,
+  recordApprovedSuggestions,
+} from "../src/recognition";
+import type { Env, SuggestionRecord } from "../src/types";
+import { getUiCopy } from "../src/ui-copy";
+
+class MemoryKv {
+  private readonly store = new Map<string, string>();
+  async get(key: string, type?: string): Promise<unknown> {
+    const raw = this.store.get(key);
+    if (raw === undefined) return null;
+    return type === "json" ? JSON.parse(raw) : raw;
+  }
+  async put(key: string, value: string): Promise<void> {
+    this.store.set(key, value);
+  }
+  async delete(key: string): Promise<void> {
+    this.store.delete(key);
+  }
+}
+
+function makeEnv(): Env {
+  return {
+    I18N_KV: new MemoryKv() as unknown as KVNamespace,
+    DISCORD_PUBLIC_KEY: "",
+    DISCORD_APP_ID: "app",
+    DISCORD_BOT_TOKEN: "bot-token",
+    GITHUB_TOKEN: "ghp_test",
+    CALLBACK_SECRET: "secret",
+    GITHUB_REPO: "irori-app/irori",
+    GUILD_ID: "1577766842548883587",
+    DISCORD_DEFAULT_CHANNEL_ID: "1577768174143803463",
+    GENERAL_CHANNEL_ID: "1577768492592005331",
+    TRANSLATOR_ROLE_ID: "1577767624152973452",
+    TRANSLATOR_ROLE_MIN_APPROVED: "5",
+    SHOUTOUT_DEBOUNCE_MINUTES: "15",
+    SHOUTOUT_COOLDOWN_HOURS: "6",
+  };
+}
+
+function makeSuggestion(id: string, locale: "pt_BR" | "es" = "pt_BR", overrides: Partial<SuggestionRecord> = {}): SuggestionRecord {
+  return {
+    id,
+    locale,
+    crate: "ui",
+    key: `ui.item.${id}`,
+    entryId: `entry-${id}`,
+    context: "Menu",
+    en: "Save",
+    current: "Save",
+    suggested: "Salvar",
+    reason: "",
+    authorId: "701084178112053288",
+    authorName: "w2eye",
+    channelId: "1577768174143803463",
+    messageId: `msg-${id}`,
+    status: "applied",
+    createdAt: "2026-12-22T10:00:00Z",
+    updatedAt: "2026-12-22T10:00:00Z",
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  clearMemoryCache();
+  vi.restoreAllMocks();
+});
+
+describe("recognition, role milestone, shout-outs, and clean queue", () => {
+  it("counts unique approvals, grants Translator role at 5 edits, and updates pinned panel", async () => {
+    const env = makeEnv();
+    await setWelcomePanelMessageId(env, "1577768174143803463", "msg-welcome");
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      return new Response(JSON.stringify({ id: "msg-welcome", channel_id: "1577768174143803463" }), {
+        status: 200,
+      });
+    });
+
+    // First 4 approvals -> no role granted yet
+    await recordApprovedSuggestions(
+      env,
+      [makeSuggestion("1"), makeSuggestion("2"), makeSuggestion("3"), makeSuggestion("4")],
+      "2026-12-22T10:00:00Z",
+    );
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/roles/"))).toBe(false);
+
+    // 5th approval (plus an already-credited duplicate that must be ignored) -> grants role ONCE
+    await recordApprovedSuggestions(
+      env,
+      [
+        makeSuggestion("5"),
+        makeSuggestion("4", "pt_BR", { credited: true }),
+      ],
+      "2026-12-22T10:02:00Z",
+    );
+    const roleCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes("/roles/"));
+    expect(roleCalls).toHaveLength(1);
+    expect(String(roleCalls[0]?.[0])).toContain(
+      "/guilds/1577766842548883587/members/701084178112053288/roles/1577767624152973452",
+    );
+
+    const stats = await getTranslatorStats(env);
+    expect(stats["701084178112053288"]?.count).toBe(5);
+    expect(stats["701084178112053288"]?.roleGranted).toBe(true);
+
+    // 6th approval -> does NOT call role endpoint again
+    await recordApprovedSuggestions(env, [makeSuggestion("6", "es")], "2026-12-22T10:03:00Z");
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/roles/"))).toHaveLength(1);
+
+    const panel = buildWelcomePanel(getUiCopy("en"), await getTranslatorStats(env), 5);
+    const desc = panel.embeds?.[0]?.description ?? "";
+    expect(desc).toContain("🏆 **Top Translators**");
+    expect(desc).toContain("🥇 **@w2eye** 🌍 · **6**");
+  });
+
+  it("enforces 15-minute debounce and 6-hour cooldown on #general shout-outs", async () => {
+    const env = makeEnv();
+    const t0 = Date.parse("2026-12-22T10:00:00Z");
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      return new Response(JSON.stringify({ id: "msg-gen", channel_id: "1577768492592005331" }), {
+        status: 200,
+      });
+    });
+
+    await recordApprovedSuggestions(
+      env,
+      [makeSuggestion("1"), makeSuggestion("2")],
+      new Date(t0).toISOString(),
+    );
+
+    // 10 min later -> debounce holds it
+    expect(await flushGeneralShoutoutIfReady(env, t0 + 10 * 60_000)).toEqual({
+      sent: false,
+      reason: "debounce_active",
+    });
+
+    // 16 min later -> sends!
+    const sent = await flushGeneralShoutoutIfReady(env, t0 + 16 * 60_000);
+    expect(sent).toEqual({ sent: true, count: 2 });
+    const afterFirst = await getShoutoutQueue(env);
+    expect(afterFirst.totalCount).toBe(0);
+    expect(afterFirst.variantIndex).toBe(1);
+
+    // Another approval 1 hour later -> held by 6h cooldown even after 15m debounce
+    const t2 = t0 + 60 * 60_000;
+    await recordApprovedSuggestions(env, [makeSuggestion("3", "es")], new Date(t2).toISOString());
+    expect(await flushGeneralShoutoutIfReady(env, t2 + 20 * 60_000)).toEqual({
+      sent: false,
+      reason: "cooldown_active",
+    });
+
+    // 7 hours after first shout-out -> sends next rotating variant
+    expect(await flushGeneralShoutoutIfReady(env, t0 + 7 * 3_600_000)).toEqual({
+      sent: true,
+      count: 1,
+    });
+  });
+
+  it("formats playful shout-out with safe user mentions and friendly rejection DM", () => {
+    const shoutout = buildGeneralShoutout(
+      {
+        totalCount: 5,
+        authors: {
+          "111": { userId: "111", username: "w2eye", count: 4, locales: ["pt_BR"] },
+          "222": { userId: "222", username: "maria", count: 1, locales: ["es"] },
+        },
+        locales: ["pt_BR", "es"],
+        newlyGrantedRoleUserIds: ["111"],
+        variantIndex: 0,
+      },
+      "1577768174143803463",
+    );
+    expect(shoutout.content).toContain("Fresh translations just landed!");
+    expect(shoutout.content).toContain("<@111>");
+    expect(shoutout.content).toContain("<@222>");
+    expect(shoutout.content).toContain("5 phrases");
+    expect(shoutout.content).toContain("Welcome our newest 🌍 Translator");
+    expect(shoutout.content).toContain("<#1577768174143803463>");
+    expect(shoutout.allowed_mentions).toEqual({ parse: [], users: ["111", "222"] });
+
+    const dm = buildRejectionDm(
+      makeSuggestion("99", "pt_BR", { rejectReason: "Try a shorter label" }),
+      "1577768174143803463",
+    );
+    expect(dm.content).toContain("Try a shorter label");
+    expect(dm.content).toContain("<#1577768174143803463>");
+  });
+
+  it("deletes sticky panel when the channel queue becomes empty", async () => {
+    const env = makeEnv();
+    await setStickyPanelMessageId(env, "1577768174143803463", "msg-sticky");
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+
+    await maybeClearStickyPanel(env, "1577768174143803463");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("DELETE");
+    expect(await getStickyPanelMessageId(env, "1577768174143803463")).toBeNull();
+  });
+});

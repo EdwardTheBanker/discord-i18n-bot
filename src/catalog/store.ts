@@ -5,8 +5,11 @@ import type {
   DraftRecord,
   Env,
   LocaleCode,
+  ShoutoutQueueState,
   SuggestionRecord,
+  TranslatorStatsMap,
 } from "../types";
+import { LOCALES } from "../locales";
 
 interface CachedCatalog {
   bundle: CatalogBundle;
@@ -57,6 +60,13 @@ function entryNoticeKey(locale: LocaleCode, entryId: string): string {
 function approvedQueueKey(locale: LocaleCode): string {
   return `approved_queue:${locale}`;
 }
+
+function welcomePanelKey(channelId: string): string {
+  return `welcome_panel:${channelId}`;
+}
+
+const TRANSLATOR_STATS_KEY = "translator_stats";
+const SHOUTOUT_QUEUE_KEY = "general_shoutout_queue";
 
 export function clearMemoryCache(): void {
   memoryCache.clear();
@@ -162,6 +172,76 @@ export async function setStickyPanelMessageId(
   messageId: string,
 ): Promise<void> {
   await env.I18N_KV.put(stickyPanelKey(channelId), messageId);
+}
+
+export async function clearStickyPanelMessageId(env: Env, channelId: string): Promise<void> {
+  await env.I18N_KV.delete(stickyPanelKey(channelId));
+}
+
+export async function getWelcomePanelMessageId(
+  env: Env,
+  channelId: string,
+): Promise<string | null> {
+  return env.I18N_KV.get(welcomePanelKey(channelId));
+}
+
+export async function setWelcomePanelMessageId(
+  env: Env,
+  channelId: string,
+  messageId: string,
+): Promise<void> {
+  await env.I18N_KV.put(welcomePanelKey(channelId), messageId);
+}
+
+export async function getTranslatorStats(env: Env): Promise<TranslatorStatsMap> {
+  const raw = await env.I18N_KV.get(TRANSLATOR_STATS_KEY, "json");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  return raw as TranslatorStatsMap;
+}
+
+export async function putTranslatorStats(env: Env, stats: TranslatorStatsMap): Promise<void> {
+  await env.I18N_KV.put(TRANSLATOR_STATS_KEY, JSON.stringify(stats));
+}
+
+export async function getShoutoutQueue(env: Env): Promise<ShoutoutQueueState> {
+  const raw = await env.I18N_KV.get(SHOUTOUT_QUEUE_KEY, "json");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {
+      totalCount: 0,
+      authors: {},
+      locales: [],
+      newlyGrantedRoleUserIds: [],
+      variantIndex: 0,
+    };
+  }
+  const parsed = raw as Partial<ShoutoutQueueState>;
+  return {
+    totalCount: typeof parsed.totalCount === "number" ? parsed.totalCount : 0,
+    authors: parsed.authors && typeof parsed.authors === "object" ? parsed.authors : {},
+    locales: Array.isArray(parsed.locales) ? parsed.locales : [],
+    newlyGrantedRoleUserIds: Array.isArray(parsed.newlyGrantedRoleUserIds)
+      ? parsed.newlyGrantedRoleUserIds
+      : [],
+    lastApprovedAt: typeof parsed.lastApprovedAt === "string" ? parsed.lastApprovedAt : undefined,
+    lastSentAt: typeof parsed.lastSentAt === "string" ? parsed.lastSentAt : undefined,
+    variantIndex: typeof parsed.variantIndex === "number" ? parsed.variantIndex : 0,
+  };
+}
+
+export async function putShoutoutQueue(env: Env, state: ShoutoutQueueState): Promise<void> {
+  await env.I18N_KV.put(SHOUTOUT_QUEUE_KEY, JSON.stringify(state));
+}
+
+export async function hasAnyPendingInChannel(env: Env): Promise<boolean> {
+  for (const loc of LOCALES) {
+    const ids = await getPendingIds(env, loc.code);
+    if (ids.length > 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export async function getEntryNotice(

@@ -4,7 +4,9 @@ import {
   enqueueApprovedSuggestion,
   getApprovedQueueIds,
   getCatalog,
+  getShoutoutQueue,
   getSuggestion,
+  getTranslatorStats,
   putSuggestion,
 } from "../src/catalog/store";
 import { handleInternalRequest, verifyHmacRequest } from "../src/internal/routes";
@@ -127,11 +129,9 @@ describe("internal HMAC routes", () => {
     };
     await putSuggestion(env, record);
 
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ id: "msg-999", channel_id: "chan-translations" }), {
-        status: 200,
-      }),
-    );
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      return new Response(null, { status: 204 });
+    });
 
     const payload = JSON.stringify({
       suggestion_id: "sug123",
@@ -156,10 +156,13 @@ describe("internal HMAC routes", () => {
     const updated = await getSuggestion(env, "sug123");
     expect(updated?.status).toBe("applied");
     expect(updated?.prNumber).toBe(55);
+    expect(updated?.credited).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toContain("/channels/chan-translations/messages/msg-999");
-    expect(init?.method).toBe("PATCH");
+    expect(init?.method).toBe("DELETE");
+    expect((await getTranslatorStats(env))["111"]?.count).toBe(1);
+    expect((await getShoutoutQueue(env)).totalCount).toBe(1);
   });
 
   it("posts merge notice with explicit user mentions only", async () => {
@@ -242,10 +245,7 @@ describe("internal HMAC routes", () => {
     expect(claimed.items.map((i) => i.suggestion_id)).toEqual(["s1", "s2"]);
 
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
-      async () =>
-        new Response(JSON.stringify({ id: "msg-ok", channel_id: "chan-translations" }), {
-          status: 200,
-        }),
+      async () => new Response(null, { status: 204 }),
     );
 
     const resultBody = JSON.stringify({
@@ -272,8 +272,11 @@ describe("internal HMAC routes", () => {
     );
     expect(resResp.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method === "DELETE")).toBe(true);
     expect((await getSuggestion(env, "s1"))?.status).toBe("applied");
     expect((await getSuggestion(env, "s2"))?.prNumber).toBe(924);
     expect(await getApprovedQueueIds(env, "pt_BR")).toEqual([]);
+    expect((await getTranslatorStats(env))["111"]?.count).toBe(2);
+    expect((await getShoutoutQueue(env)).totalCount).toBe(2);
   });
 });

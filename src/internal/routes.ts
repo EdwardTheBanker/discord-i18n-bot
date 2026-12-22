@@ -8,9 +8,10 @@ import {
   setEntryNotice,
   trackPendingSuggestion,
 } from "../catalog/store";
-import { editChannelMessage, postChannelMessage } from "../discord/api";
+import { deleteChannelMessage, editChannelMessage, postChannelMessage } from "../discord/api";
 import { buildMergedNotice, buildSuggestionCard } from "../discord/embeds";
 import { isLocaleCode } from "../locales";
+import { maybeClearStickyPanel, recordApprovedSuggestions } from "../recognition";
 import { resolveTargetChannelId } from "../review/routing";
 import type {
   ApplyResultPayload,
@@ -194,6 +195,8 @@ export async function handleInternalRequest(
       typeof body.commit_sha === "string" && body.commit_sha ? body.commit_sha : undefined;
 
     const processedIds: string[] = [];
+    const newlyAppliedRecords: SuggestionRecord[] = [];
+    const touchedChannels = new Set<string>();
     let updatedCount = 0;
 
     for (const rawItem of body.results) {
@@ -221,6 +224,7 @@ export async function handleInternalRequest(
         prNumber: prNumber ?? existing.prNumber,
         prUrl: prUrl ?? existing.prUrl,
         commitSha: commitSha ?? existing.commitSha,
+        credited: nextStatus === "applied" ? true : existing.credited,
         error:
           nextStatus === "failed"
             ? typeof item.error === "string" && item.error
@@ -240,22 +244,43 @@ export async function handleInternalRequest(
           prNumber: updated.prNumber,
         });
         await trackPendingSuggestion(env, updated.locale, updated.id, false);
+        if (!existing.credited) {
+          newlyAppliedRecords.push(updated);
+        }
+        if (updated.channelId && updated.messageId) {
+          await deleteChannelMessage(env, updated.channelId, updated.messageId);
+          touchedChannels.add(updated.channelId);
+        }
+      } else if (nextStatus === "unchanged") {
+        await clearEntryNotice(env, updated.locale, updated.entryId);
+        await trackPendingSuggestion(env, updated.locale, updated.id, false);
+        if (updated.channelId && updated.messageId) {
+          await deleteChannelMessage(env, updated.channelId, updated.messageId);
+          touchedChannels.add(updated.channelId);
+        }
       } else {
         await clearEntryNotice(env, updated.locale, updated.entryId);
-        if (nextStatus === "unchanged") {
-          await trackPendingSuggestion(env, updated.locale, updated.id, false);
+        if (updated.channelId && updated.messageId) {
+          await editChannelMessage(
+            env,
+            updated.channelId,
+            updated.messageId,
+            buildSuggestionCard(updated, getUiCopy("en")),
+          );
         }
       }
-
-      if (updated.channelId && updated.messageId) {
-        await editChannelMessage(
-          env,
-          updated.channelId,
-          updated.messageId,
-          buildSuggestionCard(updated, getUiCopy("en")),
-        );
-      }
       updatedCount += 1;
+    }
+
+    if (newlyAppliedRecords.length > 0) {
+      await recordApprovedSuggestions(
+        env,
+        newlyAppliedRecords.map((rec) => ({ ...rec, credited: false })),
+      );
+    }
+
+    for (const channelId of touchedChannels) {
+      await maybeClearStickyPanel(env, channelId);
     }
 
     if (processedIds.length > 0) {
@@ -289,6 +314,7 @@ export async function handleInternalRequest(
         typeof payload.commit_sha === "string" && payload.commit_sha
           ? payload.commit_sha
           : existing.commitSha,
+      credited: nextStatus === "applied" ? true : existing.credited,
       error: nextStatus === "failed" ? (payload.error ?? "Workflow failed") : undefined,
       updatedAt: new Date().toISOString(),
     };
@@ -303,20 +329,30 @@ export async function handleInternalRequest(
         prNumber: updated.prNumber,
       });
       await trackPendingSuggestion(env, updated.locale, updated.id, false);
-    } else if (nextStatus === "unchanged" || nextStatus === "failed") {
-      await clearEntryNotice(env, updated.locale, updated.entryId);
-      if (nextStatus === "unchanged") {
-        await trackPendingSuggestion(env, updated.locale, updated.id, false);
+      if (!existing.credited) {
+        await recordApprovedSuggestions(env, [{ ...updated, credited: false }]);
       }
-    }
-
-    if (updated.channelId && updated.messageId) {
-      await editChannelMessage(
-        env,
-        updated.channelId,
-        updated.messageId,
-        buildSuggestionCard(updated, getUiCopy("en")),
-      );
+      if (updated.channelId && updated.messageId) {
+        await deleteChannelMessage(env, updated.channelId, updated.messageId);
+        await maybeClearStickyPanel(env, updated.channelId);
+      }
+    } else if (nextStatus === "unchanged") {
+      await clearEntryNotice(env, updated.locale, updated.entryId);
+      await trackPendingSuggestion(env, updated.locale, updated.id, false);
+      if (updated.channelId && updated.messageId) {
+        await deleteChannelMessage(env, updated.channelId, updated.messageId);
+        await maybeClearStickyPanel(env, updated.channelId);
+      }
+    } else {
+      await clearEntryNotice(env, updated.locale, updated.entryId);
+      if (updated.channelId && updated.messageId) {
+        await editChannelMessage(
+          env,
+          updated.channelId,
+          updated.messageId,
+          buildSuggestionCard(updated, getUiCopy("en")),
+        );
+      }
     }
     return jsonResponse({ ok: true, status: nextStatus });
   }
