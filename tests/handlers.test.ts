@@ -18,6 +18,15 @@ class MemoryKv {
   async delete(key: string): Promise<void> {
     this.store.delete(key);
   }
+  async list(options?: {
+    prefix?: string;
+  }): Promise<{ keys: Array<{ name: string }>; list_complete: boolean; cursor?: string }> {
+    const prefix = options?.prefix ?? "";
+    const keys = Array.from(this.store.keys())
+      .filter((k) => k.startsWith(prefix))
+      .map((name) => ({ name }));
+    return { keys, list_complete: true };
+  }
 }
 
 function makeEnv(): Env {
@@ -341,7 +350,7 @@ describe("Discord interaction flows (v3 streamlined UX)", () => {
     expect(edited.type).toBe(4);
     expect((await getSuggestion(env, suggestionId))?.suggested).toBe("Erro ao iniciar {name}");
 
-    // Reviewer approves -> dispatches GitHub workflow with updated text
+    // Reviewer approves -> immediately deletes card from channel and dispatches GitHub workflow
     const approveInteraction: DiscordInteraction = {
       id: "8",
       application_id: "app",
@@ -351,7 +360,15 @@ describe("Discord interaction flows (v3 streamlined UX)", () => {
       data: { custom_id: `rev:approve:${suggestionId}` },
     };
     const approved = await handleInteraction(env, approveInteraction, ctx);
-    expect(approved.type).toBe(7);
+    expect(approved.type).toBe(4);
+    expect((approved.data as { content: string }).content).toContain("Approved");
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url).includes("/channels/chan-translations/messages/msg-card-1") &&
+          init?.method === "DELETE",
+      ),
+    ).toBe(true);
     await Promise.all(pending);
 
     expect(dispatchMock).toHaveBeenCalledTimes(1);
@@ -446,5 +463,84 @@ describe("Discord interaction flows (v3 streamlined UX)", () => {
     expect((deleted.data as { content: string }).content).toContain("cancelada");
     expect((await getSuggestion(env, suggestionId))?.status).toBe("rejected");
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true);
+  });
+
+  it("deletes card immediately on Edit & Approve and reposts an error card if dispatch fails", async () => {
+    const env = makeEnv();
+    await seedPtBr(env);
+    const { ctx, pending } = makeCtx();
+
+    let postCount = 0;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      postCount += 1;
+      return new Response(
+        JSON.stringify({ id: `msg-card-edit-${postCount}`, channel_id: "chan-translations" }),
+        { status: 200 },
+      );
+    });
+    vi.spyOn(githubClient, "triggerApplyDispatch").mockRejectedValue(new Error("GitHub 502"));
+
+    await handleInteraction(
+      env,
+      {
+        id: "30",
+        application_id: "app",
+        type: 5,
+        token: "t",
+        locale: "pt-BR",
+        member: { user: { id: "u1", username: "maria" }, roles: [], permissions: "0" },
+        data: {
+          custom_id: "modal:suggest:pt_BR:111111111111",
+          components: [
+            { type: 18, component: { type: 4, custom_id: "value", value: "Erro ao abrir {name}" } },
+          ],
+        },
+      },
+      ctx,
+    );
+    await Promise.all(pending);
+
+    const postedCard = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    const approveBtnId: string = postedCard.components[0].components[0].custom_id;
+    const suggestionId = approveBtnId.split(":")[2]!;
+
+    const editApproveResp = await handleInteraction(
+      env,
+      {
+        id: "31",
+        application_id: "app",
+        type: 5,
+        token: "t",
+        member: { user: { id: "rev1", username: "edward" }, roles: ["role-reviewer"], permissions: "0" },
+        data: {
+          custom_id: `modal:rev_edit:${suggestionId}`,
+          components: [
+            { type: 18, component: { type: 4, custom_id: "value", value: "Falha em {name}" } },
+          ],
+        },
+      },
+      ctx,
+    );
+    expect(editApproveResp.type).toBe(4);
+    expect((editApproveResp.data as { content: string }).content).toContain("Approved");
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url).includes("/channels/chan-translations/messages/msg-card-edit-1") &&
+          init?.method === "DELETE",
+      ),
+    ).toBe(true);
+
+    await Promise.all(pending);
+
+    // Since dispatch failed after deletion, an error card with Retry was reposted
+    // (POST #1 = original card, POST #2 = sticky panel, POST #3 = reposted error card)
+    const failedRec = await getSuggestion(env, suggestionId);
+    expect(failedRec?.status).toBe("failed");
+    expect(failedRec?.error).toContain("GitHub 502");
+    expect(failedRec?.messageId).toBe("msg-card-edit-3");
   });
 });

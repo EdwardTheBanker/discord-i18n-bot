@@ -66,10 +66,35 @@ export function buildLanguageSelectOptions(
 
 const RANK_EMOJIS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣"] as const;
 
+const UTC_MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+function formatUtcMonthName(monthKey: string): string {
+  const parts = monthKey.split("-");
+  const monthNum = Number.parseInt(parts[1] ?? "", 10);
+  if (Number.isFinite(monthNum) && monthNum >= 1 && monthNum <= 12) {
+    return UTC_MONTH_NAMES[monthNum - 1] ?? "This Month";
+  }
+  return "This Month";
+}
+
 export function buildWelcomePanel(
   copy: UiCopy,
   stats?: TranslatorStatsMap,
   roleThreshold = 5,
+  nowIso = new Date().toISOString(),
 ): DiscordMessagePayload {
   const descriptionLines = [
     copy.panelDesc,
@@ -78,16 +103,36 @@ export function buildWelcomePanel(
     "2️⃣ Search a few words you saw in the app",
     "3️⃣ Pick the line, type a better version, and send it",
     "",
-    "We'll review it and add it to the app. Just leave words in `{brackets}` like `{name}` as they are.",
+    "📌 **Guidelines:** Keep text short and easy to read (1–2 words for buttons/labels) and leave words in `{brackets}` like `{name}` as they are. Report missing or cut-off text in #bug-reports.",
   ];
 
+  const monthKey = nowIso.slice(0, 7);
+  const monthLabel = formatUtcMonthName(monthKey);
+
   const sorted = Object.values(stats ?? {})
-    .filter((entry) => entry.count > 0)
+    .map((entry) => {
+      const active =
+        entry.monthly?.month === monthKey
+          ? entry.monthly
+          : !entry.monthly && entry.updatedAt.slice(0, 7) === monthKey
+            ? { month: monthKey, count: entry.count, locales: entry.locales }
+            : null;
+      if (!active || active.count <= 0) {
+        return null;
+      }
+      return {
+        username: entry.username,
+        count: active.count,
+        locales: active.locales,
+        roleGranted: entry.roleGranted,
+      };
+    })
+    .filter((row): row is NonNullable<typeof row> => row !== null)
     .sort((a, b) => b.count - a.count || a.username.localeCompare(b.username))
     .slice(0, 5);
 
   if (sorted.length > 0) {
-    descriptionLines.push("", "🏆 **Top Translators**");
+    descriptionLines.push("", `🏆 **Top Translators ${monthLabel}**`);
     for (let i = 0; i < sorted.length; i += 1) {
       const entry = sorted[i]!;
       const medal = RANK_EMOJIS[i] ?? "•";
@@ -101,12 +146,12 @@ export function buildWelcomePanel(
       );
     }
     descriptionLines.push(
-      `-# Reach ${roleThreshold} accepted edits to unlock the 🌍 Translator role!`,
+      `-# Reach ${roleThreshold} accepted edits (all-time) to unlock the 🌍 Translator role!`,
     );
   } else {
     descriptionLines.push(
       "",
-      `🏆 **Top Translators** — Be the first! Reach ${roleThreshold} accepted edits to unlock the 🌍 Translator role!`,
+      `🏆 **Top Translators ${monthLabel}** — Be the first this month! Reach ${roleThreshold} accepted edits (all-time) to unlock the 🌍 Translator role!`,
     );
   }
 

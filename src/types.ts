@@ -81,11 +81,18 @@ export interface SuggestionRecord {
   updatedAt: string;
 }
 
+export interface TranslatorMonthlyStat {
+  month: string;
+  count: number;
+  locales: LocaleCode[];
+}
+
 export interface TranslatorStatEntry {
   userId: string;
   username: string;
   count: number;
   locales: LocaleCode[];
+  monthly?: TranslatorMonthlyStat;
   roleGranted?: boolean;
   updatedAt: string;
 }

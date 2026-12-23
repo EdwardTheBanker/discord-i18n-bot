@@ -1,7 +1,7 @@
 import { handleInteraction } from "./discord/handlers";
 import { verifyDiscordSignature } from "./discord/verify";
 import { handleInternalRequest } from "./internal/routes";
-import { flushGeneralShoutoutIfReady } from "./recognition";
+import { flushGeneralShoutoutIfReady, refreshWelcomePanelIfOutdated } from "./recognition";
 import type { DiscordInteraction, Env } from "./types";
 
 function json(data: unknown, status = 200): Response {
@@ -53,6 +53,11 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(flushGeneralShoutoutIfReady(env));
+    ctx.waitUntil(
+      Promise.all([
+        flushGeneralShoutoutIfReady(env),
+        refreshWelcomePanelIfOutdated(env),
+      ]),
+    );
   },
 };

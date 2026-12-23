@@ -4,9 +4,11 @@ import {
   getStickyPanelMessageId,
   getTranslatorStats,
   getWelcomePanelMessageId,
+  getWelcomePanelSignature,
   hasAnyPendingInChannel,
   putShoutoutQueue,
   putTranslatorStats,
+  setWelcomePanelSignature,
 } from "./catalog/store";
 import {
   assignGuildMemberRole,
@@ -15,12 +17,21 @@ import {
   postChannelMessage,
 } from "./discord/api";
 import { buildGeneralShoutout, buildWelcomePanel } from "./discord/embeds";
-import type { Env, SuggestionRecord, TranslatorStatsMap } from "./types";
+import type { Env, LocaleCode, SuggestionRecord, TranslatorStatsMap } from "./types";
 import { getUiCopy } from "./ui-copy";
 
 const DEFAULT_ROLE_THRESHOLD = 5;
 const DEFAULT_DEBOUNCE_MINUTES = 15;
 const DEFAULT_COOLDOWN_HOURS = 6;
+export const WELCOME_PANEL_VERSION = "v2";
+
+export function currentMonthKey(nowIso = new Date().toISOString()): string {
+  return nowIso.slice(0, 7);
+}
+
+export function welcomePanelSignature(nowIso = new Date().toISOString()): string {
+  return `${WELCOME_PANEL_VERSION}:${currentMonthKey(nowIso)}`;
+}
 
 export function getTranslatorRoleThreshold(env: Env): number {
   const parsed = Number.parseInt(env.TRANSLATOR_ROLE_MIN_APPROVED ?? "", 10);
@@ -43,6 +54,7 @@ export async function refreshWelcomePanel(
   env: Env,
   channelId: string,
   statsOverride?: TranslatorStatsMap,
+  nowIso = new Date().toISOString(),
 ): Promise<boolean> {
   const welcomeMessageId = await getWelcomePanelMessageId(env, channelId);
   if (!welcomeMessageId) {
@@ -55,12 +67,29 @@ export async function refreshWelcomePanel(
       env,
       channelId,
       welcomeMessageId,
-      buildWelcomePanel(getUiCopy("en"), stats, threshold),
+      buildWelcomePanel(getUiCopy("en"), stats, threshold, nowIso),
     );
+    await setWelcomePanelSignature(env, channelId, welcomePanelSignature(nowIso));
     return true;
   } catch {
     return false;
   }
+}
+
+export async function refreshWelcomePanelIfOutdated(
+  env: Env,
+  nowIso = new Date().toISOString(),
+): Promise<boolean> {
+  const defaultChannelId = env.DISCORD_DEFAULT_CHANNEL_ID?.trim();
+  if (!defaultChannelId) {
+    return false;
+  }
+  const desired = welcomePanelSignature(nowIso);
+  const current = await getWelcomePanelSignature(env, defaultChannelId);
+  if (current === desired) {
+    return false;
+  }
+  return refreshWelcomePanel(env, defaultChannelId, undefined, nowIso);
 }
 
 export async function maybeClearStickyPanel(env: Env, channelId: string): Promise<void> {
@@ -97,6 +126,8 @@ export async function recordApprovedSuggestions(
   const guildId = env.GUILD_ID?.trim();
   const translatorRoleId = env.TRANSLATOR_ROLE_ID?.trim();
 
+  const month = currentMonthKey(nowIso);
+
   for (const rec of fresh) {
     const existing = stats[rec.authorId] ?? {
       userId: rec.authorId,
@@ -107,11 +138,32 @@ export async function recordApprovedSuggestions(
       updatedAt: nowIso,
     };
 
+    const prevCount = existing.count;
+    const prevLocales = [...existing.locales];
+    const prevUpdatedAt = existing.updatedAt;
+    const prevMonthly = existing.monthly;
+
     existing.username = rec.authorName || existing.username;
     existing.count += 1;
     if (!existing.locales.includes(rec.locale)) {
       existing.locales.push(rec.locale);
     }
+
+    const baseMonthly =
+      prevMonthly?.month === month
+        ? prevMonthly
+        : !prevMonthly && prevCount > 0 && prevUpdatedAt.slice(0, 7) === month
+          ? { month, count: prevCount, locales: prevLocales }
+          : { month, count: 0, locales: [] as LocaleCode[] };
+
+    existing.monthly = {
+      month,
+      count: baseMonthly.count + 1,
+      locales: baseMonthly.locales.includes(rec.locale)
+        ? baseMonthly.locales
+        : [...baseMonthly.locales, rec.locale],
+    };
+
     existing.updatedAt = nowIso;
 
     let unlockedRole = false;
@@ -163,7 +215,7 @@ export async function recordApprovedSuggestions(
   // Refresh pinned welcome panel(s) in-place with updated leaderboard
   const defaultChannelId = env.DISCORD_DEFAULT_CHANNEL_ID?.trim();
   if (defaultChannelId) {
-    await refreshWelcomePanel(env, defaultChannelId, stats);
+    await refreshWelcomePanel(env, defaultChannelId, stats, nowIso);
   }
 
   return fresh;

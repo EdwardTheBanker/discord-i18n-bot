@@ -22,6 +22,7 @@ import {
   setStickyPanelMessageId,
   setUserLocale,
   setWelcomePanelMessageId,
+  setWelcomePanelSignature,
   trackPendingSuggestion,
 } from "../catalog/store";
 import {
@@ -70,7 +71,11 @@ import {
   buildWelcomePanel,
   MISSING_LANGUAGE_VALUE,
 } from "./embeds";
-import { getTranslatorRoleThreshold, maybeClearStickyPanel } from "../recognition";
+import {
+  getTranslatorRoleThreshold,
+  maybeClearStickyPanel,
+  welcomePanelSignature,
+} from "../recognition";
 
 const INTERACTION_PONG = 1;
 const INTERACTION_COMMAND = 2;
@@ -679,6 +684,7 @@ async function handleTranslateSetupCommand(
     buildWelcomePanel(getUiCopy("en"), stats, getTranslatorRoleThreshold(env)),
   );
   await setWelcomePanelMessageId(env, channelId, posted.id);
+  await setWelcomePanelSignature(env, channelId, welcomePanelSignature());
   const pinned = await pinChannelMessage(env, channelId, posted.id);
   return ephemeralText(
     pinned
@@ -714,13 +720,33 @@ async function triggerApplyInBackground(
       error: err instanceof Error ? err.message : "Failed to dispatch GitHub Actions workflow.",
       updatedAt: new Date().toISOString(),
     };
+    if (failed.channelId) {
+      if (failed.messageId) {
+        try {
+          await editChannelMessage(
+            env,
+            failed.channelId,
+            failed.messageId,
+            buildSuggestionCard(failed, getUiCopy("en")),
+          );
+        } catch {
+          const posted = await postChannelMessage(
+            env,
+            failed.channelId,
+            buildSuggestionCard(failed, getUiCopy("en")),
+          );
+          failed.messageId = posted.id;
+        }
+      } else {
+        const posted = await postChannelMessage(
+          env,
+          failed.channelId,
+          buildSuggestionCard(failed, getUiCopy("en")),
+        );
+        failed.messageId = posted.id;
+      }
+    }
     await putSuggestion(env, failed);
-    await editChannelMessage(
-      env,
-      failed.channelId,
-      failed.messageId,
-      buildSuggestionCard(failed, getUiCopy("en")),
-    );
   }
 }
 
@@ -958,8 +984,10 @@ async function handleComponent(
       if (record.status !== allowedStatus) {
         return ephemeralText(formatCopy(copy.errAlreadyProcessed, { status: record.status }));
       }
+      const prevMessageId = record.messageId;
       const applying: SuggestionRecord = {
         ...record,
+        messageId: "",
         status: "applying",
         reviewerId: actor.id,
         reviewerName: actor.name,
@@ -967,11 +995,16 @@ async function handleComponent(
         updatedAt: new Date().toISOString(),
       };
       await putSuggestion(env, applying);
+      await enqueueApprovedSuggestion(env, applying.locale, applying.id);
+      await trackPendingSuggestion(env, applying.locale, applying.id, false);
+      if (applying.channelId && prevMessageId) {
+        await deleteChannelMessage(env, applying.channelId, prevMessageId);
+        ctx.waitUntil(maybeClearStickyPanel(env, applying.channelId));
+      }
       ctx.waitUntil(triggerApplyInBackground(env, applying, actor.id, actor.name));
-      return {
-        type: RESPONSE_UPDATE_MESSAGE,
-        data: buildSuggestionCard(applying, getUiCopy("en")),
-      };
+      return ephemeralText(
+        `✅ Approved \`${applying.id}\` — queued for the ${formatLocaleLabel(applying.locale)} Draft PR.`,
+      );
     }
 
     if (action === "edit") {
@@ -1301,8 +1334,10 @@ async function handleModalSubmit(
       return ephemeralText(formatValidationError(copy, validation));
     }
 
+    const prevMessageId = record.messageId;
     const applying: SuggestionRecord = {
       ...record,
+      messageId: "",
       suggested: validation.normalized,
       status: "applying",
       reviewerId: actor.id,
@@ -1310,15 +1345,17 @@ async function handleModalSubmit(
       updatedAt: new Date().toISOString(),
     };
     await putSuggestion(env, applying);
-    await editChannelMessage(
-      env,
-      applying.channelId,
-      applying.messageId,
-      buildSuggestionCard(applying, getUiCopy("en")),
-    );
+    await enqueueApprovedSuggestion(env, applying.locale, applying.id);
+    await trackPendingSuggestion(env, applying.locale, applying.id, false);
+    if (applying.channelId && prevMessageId) {
+      await deleteChannelMessage(env, applying.channelId, prevMessageId);
+      ctx.waitUntil(maybeClearStickyPanel(env, applying.channelId));
+    }
     ctx.waitUntil(triggerApplyInBackground(env, applying, actor.id, actor.name));
 
-    return ephemeralText(`⏳ ${formatCopy(copy.cardApplying, { lang: formatLocaleLabel(record.locale) })}`);
+    return ephemeralText(
+      `✅ Approved \`${applying.id}\` — queued for the ${formatLocaleLabel(applying.locale)} Draft PR.`,
+    );
   }
 
   if (customId.startsWith("modal:rev_reject:")) {

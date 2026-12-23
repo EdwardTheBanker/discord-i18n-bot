@@ -4,6 +4,7 @@ import {
   getShoutoutQueue,
   getStickyPanelMessageId,
   getTranslatorStats,
+  putTranslatorStats,
   setStickyPanelMessageId,
   setWelcomePanelMessageId,
 } from "../src/catalog/store";
@@ -12,6 +13,7 @@ import {
   flushGeneralShoutoutIfReady,
   maybeClearStickyPanel,
   recordApprovedSuggestions,
+  refreshWelcomePanelIfOutdated,
 } from "../src/recognition";
 import type { Env, SuggestionRecord } from "../src/types";
 import { getUiCopy } from "../src/ui-copy";
@@ -28,6 +30,15 @@ class MemoryKv {
   }
   async delete(key: string): Promise<void> {
     this.store.delete(key);
+  }
+  async list(options?: {
+    prefix?: string;
+  }): Promise<{ keys: Array<{ name: string }>; list_complete: boolean; cursor?: string }> {
+    const prefix = options?.prefix ?? "";
+    const keys = Array.from(this.store.keys())
+      .filter((k) => k.startsWith(prefix))
+      .map((name) => ({ name }));
+    return { keys, list_complete: true };
   }
 }
 
@@ -120,10 +131,94 @@ describe("recognition, role milestone, shout-outs, and clean queue", () => {
     await recordApprovedSuggestions(env, [makeSuggestion("6", "es")], "2026-12-22T10:03:00Z");
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/roles/"))).toHaveLength(1);
 
-    const panel = buildWelcomePanel(getUiCopy("en"), await getTranslatorStats(env), 5);
+    const panel = buildWelcomePanel(
+      getUiCopy("en"),
+      await getTranslatorStats(env),
+      5,
+      "2026-12-22T10:03:00Z",
+    );
     const desc = panel.embeds?.[0]?.description ?? "";
-    expect(desc).toContain("🏆 **Top Translators**");
+    expect(desc).toContain("📌 **Guidelines:**");
+    expect(desc).toContain("1–2 words");
+    expect(desc).toContain("#bug-reports");
+    expect(desc).toContain("🏆 **Top Translators December**");
     expect(desc).toContain("🥇 **@w2eye** 🌍 · **6**");
+  });
+
+  it("resets monthly leaderboard on month rollover while preserving all-time roleGranted and supports legacy Dec records", async () => {
+    const env = makeEnv();
+    await setWelcomePanelMessageId(env, "1577768174143803463", "msg-welcome");
+
+    // Pre-migration legacy record from December 2026 without `monthly` field
+    await putTranslatorStats(env, {
+      "380015337783164939": {
+        userId: "380015337783164939",
+        username: "ilgrinch0564",
+        count: 14,
+        locales: ["it"],
+        roleGranted: true,
+        updatedAt: "2026-12-22T12:48:00Z",
+      },
+    });
+
+    // In December 2026 -> legacy record still displays with 14
+    const decPanel = buildWelcomePanel(
+      getUiCopy("en"),
+      await getTranslatorStats(env),
+      5,
+      "2026-12-23T10:00:00Z",
+    );
+    expect(decPanel.embeds?.[0]?.description).toContain("🏆 **Top Translators December**");
+    expect(decPanel.embeds?.[0]?.description).toContain("🥇 **@ilgrinch0564** 🌍 · **14**");
+
+    // In January 2027 -> leaderboard starts fresh while all-time roleGranted stays intact
+    const janEmpty = buildWelcomePanel(
+      getUiCopy("en"),
+      await getTranslatorStats(env),
+      5,
+      "2027-01-01T00:05:00Z",
+    );
+    expect(janEmpty.embeds?.[0]?.description).toContain(
+      "🏆 **Top Translators January** — Be the first this month!",
+    );
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ id: "msg-welcome", channel_id: "1577768174143803463" }), {
+        status: 200,
+      }),
+    );
+
+    // Cron refreshes welcome panel once on rollover, then no-ops on repeat run in same month
+    expect(await refreshWelcomePanelIfOutdated(env, "2027-01-01T00:15:00Z")).toBe(true);
+    expect(await refreshWelcomePanelIfOutdated(env, "2027-01-01T00:30:00Z")).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Next approval in Jan 2027 shows monthly=1 while all-time count=15 and roleGranted=true
+    await recordApprovedSuggestions(
+      env,
+      [
+        makeSuggestion("jan1", "es", {
+          authorId: "380015337783164939",
+          authorName: "ilgrinch0564",
+        }),
+      ],
+      "2027-01-02T12:00:00Z",
+    );
+    const updatedStats = await getTranslatorStats(env);
+    expect(updatedStats["380015337783164939"]?.count).toBe(15);
+    expect(updatedStats["380015337783164939"]?.roleGranted).toBe(true);
+    expect(updatedStats["380015337783164939"]?.monthly).toEqual({
+      month: "2027-01",
+      count: 1,
+      locales: ["es"],
+    });
+    const janPanel = buildWelcomePanel(
+      getUiCopy("en"),
+      updatedStats,
+      5,
+      "2027-01-02T12:00:00Z",
+    );
+    expect(janPanel.embeds?.[0]?.description).toContain("🥇 **@ilgrinch0564** 🌍 · **1**");
   });
 
   it("enforces 15-minute debounce and 6-hour cooldown on #general shout-outs", async () => {

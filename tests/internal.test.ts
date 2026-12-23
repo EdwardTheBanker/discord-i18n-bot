@@ -25,6 +25,15 @@ class MemoryKv {
   async delete(key: string): Promise<void> {
     this.store.delete(key);
   }
+  async list(options?: {
+    prefix?: string;
+  }): Promise<{ keys: Array<{ name: string }>; list_complete: boolean; cursor?: string }> {
+    const prefix = options?.prefix ?? "";
+    const keys = Array.from(this.store.keys())
+      .filter((k) => k.startsWith(prefix))
+      .map((name) => ({ name }));
+    return { keys, list_complete: true };
+  }
 }
 
 async function signBody(secret: string, ts: string, rawBody: string): Promise<string> {
@@ -278,5 +287,70 @@ describe("internal HMAC routes", () => {
     expect(await getApprovedQueueIds(env, "pt_BR")).toEqual([]);
     expect((await getTranslatorStats(env))["111"]?.count).toBe(2);
     expect((await getShoutoutQueue(env)).totalCount).toBe(2);
+  });
+
+  it("preserves all concurrent enqueueApprovedSuggestion calls without KV overwrite races", async () => {
+    const env = makeEnv();
+    const ids = Array.from({ length: 10 }, (_, idx) => `concurrent-${idx}`);
+    await Promise.all(ids.map((id) => enqueueApprovedSuggestion(env, "it", id)));
+
+    const queued = await getApprovedQueueIds(env, "it");
+    expect(queued.sort()).toEqual([...ids].sort());
+  });
+
+  it("reposts an error card with Retry if apply-batch-result fails after immediate card deletion", async () => {
+    const env = makeEnv();
+    await putSuggestion(env, {
+      id: "fail-1",
+      locale: "it",
+      crate: "feature-settings",
+      key: "settings.sample",
+      entryId: "entry-fail-1",
+      context: "Sample",
+      en: "Sample",
+      current: "Esempio",
+      suggested: "Campione",
+      reason: "",
+      authorId: "111",
+      authorName: "ilgrinch0564",
+      channelId: "chan-translations",
+      messageId: "",
+      status: "applying",
+      reviewerId: "222",
+      reviewerName: "edward",
+      createdAt: "2026-12-23T10:00:00Z",
+      updatedAt: "2026-12-23T10:00:00Z",
+    });
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ id: "msg-reposted-err", channel_id: "chan-translations" }), {
+        status: 200,
+      }),
+    );
+
+    const ts = String(Math.floor(Date.now() / 1000));
+    const resultBody = JSON.stringify({
+      locale: "it",
+      results: [{ suggestion_id: "fail-1", status: "failed", error: "Merge conflict" }],
+    });
+    const resp = await handleInternalRequest(
+      new Request("https://worker.test/internal/apply-batch-result", {
+        method: "POST",
+        headers: {
+          "X-Irori-Timestamp": ts,
+          "X-Irori-Signature": await signBody(env.CALLBACK_SECRET, ts, resultBody),
+        },
+        body: resultBody,
+      }),
+      env,
+      "/internal/apply-batch-result",
+    );
+
+    expect(resp.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
+    const saved = await getSuggestion(env, "fail-1");
+    expect(saved?.status).toBe("failed");
+    expect(saved?.messageId).toBe("msg-reposted-err");
   });
 });

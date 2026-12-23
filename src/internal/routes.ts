@@ -260,13 +260,23 @@ export async function handleInternalRequest(
         }
       } else {
         await clearEntryNotice(env, updated.locale, updated.entryId);
-        if (updated.channelId && updated.messageId) {
-          await editChannelMessage(
-            env,
-            updated.channelId,
-            updated.messageId,
-            buildSuggestionCard(updated, getUiCopy("en")),
-          );
+        if (updated.channelId) {
+          if (updated.messageId) {
+            await editChannelMessage(
+              env,
+              updated.channelId,
+              updated.messageId,
+              buildSuggestionCard(updated, getUiCopy("en")),
+            );
+          } else {
+            const posted = await postChannelMessage(
+              env,
+              updated.channelId,
+              buildSuggestionCard(updated, getUiCopy("en")),
+            );
+            updated.messageId = posted.id;
+            await putSuggestion(env, updated);
+          }
         }
       }
       updatedCount += 1;
@@ -345,13 +355,23 @@ export async function handleInternalRequest(
       }
     } else {
       await clearEntryNotice(env, updated.locale, updated.entryId);
-      if (updated.channelId && updated.messageId) {
-        await editChannelMessage(
-          env,
-          updated.channelId,
-          updated.messageId,
-          buildSuggestionCard(updated, getUiCopy("en")),
-        );
+      if (updated.channelId) {
+        if (updated.messageId) {
+          await editChannelMessage(
+            env,
+            updated.channelId,
+            updated.messageId,
+            buildSuggestionCard(updated, getUiCopy("en")),
+          );
+        } else {
+          const posted = await postChannelMessage(
+            env,
+            updated.channelId,
+            buildSuggestionCard(updated, getUiCopy("en")),
+          );
+          updated.messageId = posted.id;
+          await putSuggestion(env, updated);
+        }
       }
     }
     return jsonResponse({ ok: true, status: nextStatus });

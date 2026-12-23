@@ -20,6 +20,7 @@ interface CachedCatalog {
 const ISOLATE_CACHE_TTL_MS = 60_000;
 const USER_LOCALE_TTL_SECONDS = 180 * 24 * 60 * 60;
 const SUGGESTION_TTL_SECONDS = 60 * 24 * 60 * 60;
+const APPROVED_ITEM_TTL_SECONDS = 7 * 24 * 60 * 60;
 const DRAFT_TTL_SECONDS = 600;
 const DEFAULT_COOLDOWN_SECONDS = 30;
 
@@ -61,8 +62,20 @@ function approvedQueueKey(locale: LocaleCode): string {
   return `approved_queue:${locale}`;
 }
 
+function approvedItemPrefix(locale: LocaleCode): string {
+  return `approved_item:${locale}:`;
+}
+
+function approvedItemKey(locale: LocaleCode, suggestionId: string): string {
+  return `${approvedItemPrefix(locale)}${suggestionId}`;
+}
+
 function welcomePanelKey(channelId: string): string {
   return `welcome_panel:${channelId}`;
+}
+
+function welcomePanelSignatureKey(channelId: string): string {
+  return `welcome_panel_sig:${channelId}`;
 }
 
 const TRANSLATOR_STATS_KEY = "translator_stats";
@@ -193,6 +206,21 @@ export async function setWelcomePanelMessageId(
   await env.I18N_KV.put(welcomePanelKey(channelId), messageId);
 }
 
+export async function getWelcomePanelSignature(
+  env: Env,
+  channelId: string,
+): Promise<string | null> {
+  return env.I18N_KV.get(welcomePanelSignatureKey(channelId));
+}
+
+export async function setWelcomePanelSignature(
+  env: Env,
+  channelId: string,
+  signature: string,
+): Promise<void> {
+  await env.I18N_KV.put(welcomePanelSignatureKey(channelId), signature);
+}
+
 export async function getTranslatorStats(env: Env): Promise<TranslatorStatsMap> {
   const raw = await env.I18N_KV.get(TRANSLATOR_STATS_KEY, "json");
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -273,11 +301,35 @@ export async function clearEntryNotice(
 }
 
 export async function getApprovedQueueIds(env: Env, locale: LocaleCode): Promise<string[]> {
-  const raw = await env.I18N_KV.get(approvedQueueKey(locale), "json");
-  if (!Array.isArray(raw)) {
-    return [];
+  const prefix = approvedItemPrefix(locale);
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+
+  let cursor: string | undefined;
+  do {
+    const listed = await env.I18N_KV.list({ prefix, cursor });
+    for (const key of listed.keys) {
+      const id = key.name.slice(prefix.length);
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        ordered.push(id);
+      }
+    }
+    cursor = listed.list_complete ? undefined : listed.cursor;
+  } while (cursor);
+
+  // Backward-compatible read of legacy single-key queue during rollout
+  const legacyRaw = await env.I18N_KV.get(approvedQueueKey(locale), "json");
+  if (Array.isArray(legacyRaw)) {
+    for (const val of legacyRaw) {
+      if (typeof val === "string" && val.length > 0 && !seen.has(val)) {
+        seen.add(val);
+        ordered.push(val);
+      }
+    }
   }
-  return raw.filter((v): v is string => typeof v === "string" && v.length > 0);
+
+  return ordered;
 }
 
 export async function enqueueApprovedSuggestion(
@@ -285,13 +337,12 @@ export async function enqueueApprovedSuggestion(
   locale: LocaleCode,
   suggestionId: string,
 ): Promise<string[]> {
-  const existing = await getApprovedQueueIds(env, locale);
-  if (!existing.includes(suggestionId)) {
-    existing.push(suggestionId);
-  }
-  const trimmed = existing.slice(-100);
-  await env.I18N_KV.put(approvedQueueKey(locale), JSON.stringify(trimmed));
-  return trimmed;
+  // Store each queued approval under its own KV key so concurrent Approve clicks
+  // never overwrite each other in read-modify-write races.
+  await env.I18N_KV.put(approvedItemKey(locale, suggestionId), "1", {
+    expirationTtl: APPROVED_ITEM_TTL_SECONDS,
+  });
+  return getApprovedQueueIds(env, locale);
 }
 
 export async function removeApprovedQueueIds(
@@ -302,10 +353,22 @@ export async function removeApprovedQueueIds(
   if (idsToRemove.length === 0) {
     return;
   }
-  const removeSet = new Set(idsToRemove);
-  const existing = await getApprovedQueueIds(env, locale);
-  const remaining = existing.filter((id) => !removeSet.has(id));
-  await env.I18N_KV.put(approvedQueueKey(locale), JSON.stringify(remaining));
+  const uniqueIds = Array.from(new Set(idsToRemove.filter((id) => id.length > 0)));
+  await Promise.all(uniqueIds.map((id) => env.I18N_KV.delete(approvedItemKey(locale, id))));
+
+  // Clean up legacy single-key array if present
+  const legacyRaw = await env.I18N_KV.get(approvedQueueKey(locale), "json");
+  if (Array.isArray(legacyRaw)) {
+    const removeSet = new Set(uniqueIds);
+    const remaining = legacyRaw.filter(
+      (id): id is string => typeof id === "string" && id.length > 0 && !removeSet.has(id),
+    );
+    if (remaining.length === 0) {
+      await env.I18N_KV.delete(approvedQueueKey(locale));
+    } else {
+      await env.I18N_KV.put(approvedQueueKey(locale), JSON.stringify(remaining));
+    }
+  }
 }
 
 export async function checkAndSetCooldown(env: Env, userId: string): Promise<number> {
