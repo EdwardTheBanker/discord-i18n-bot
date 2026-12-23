@@ -19,6 +19,8 @@ DISCORD_DEFAULT_CHANNEL_ID = "1577768174143803463"
 GENERAL_CHANNEL_ID = "1577768492592005331"
 # Ideas channel ID suggested when a contributor's language isn't supported yet
 IDEAS_CHANNEL_ID = "1577768136365838387"
+# Bug reports forum channel ID linked from the translation guide
+BUG_REPORTS_CHANNEL_ID = "1577768148306755694"
 # 🌍 Translator role granted after TRANSLATOR_ROLE_MIN_APPROVED accepted edits
 TRANSLATOR_ROLE_ID = "1577767624152973452"
 TRANSLATOR_ROLE_MIN_APPROVED = "5"

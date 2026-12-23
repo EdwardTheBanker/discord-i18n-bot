@@ -172,6 +172,7 @@ export interface Env {
   DISCORD_DEFAULT_CHANNEL_ID?: string;
   GENERAL_CHANNEL_ID?: string;
   IDEAS_CHANNEL_ID?: string;
+  BUG_REPORTS_CHANNEL_ID?: string;
   TRANSLATOR_ROLE_ID?: string;
   TRANSLATOR_ROLE_MIN_APPROVED?: string;
   SHOUTOUT_DEBOUNCE_MINUTES?: string;

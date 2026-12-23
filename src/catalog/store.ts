@@ -78,6 +78,14 @@ function welcomePanelSignatureKey(channelId: string): string {
   return `welcome_panel_sig:${channelId}`;
 }
 
+function leaderboardPanelKey(channelId: string): string {
+  return `leaderboard_panel:${channelId}`;
+}
+
+function leaderboardPanelSignatureKey(channelId: string): string {
+  return `leaderboard_panel_sig:${channelId}`;
+}
+
 const TRANSLATOR_STATS_KEY = "translator_stats";
 const SHOUTOUT_QUEUE_KEY = "general_shoutout_queue";
 
@@ -219,6 +227,36 @@ export async function setWelcomePanelSignature(
   signature: string,
 ): Promise<void> {
   await env.I18N_KV.put(welcomePanelSignatureKey(channelId), signature);
+}
+
+export async function getLeaderboardPanelMessageId(
+  env: Env,
+  channelId: string,
+): Promise<string | null> {
+  return env.I18N_KV.get(leaderboardPanelKey(channelId));
+}
+
+export async function setLeaderboardPanelMessageId(
+  env: Env,
+  channelId: string,
+  messageId: string,
+): Promise<void> {
+  await env.I18N_KV.put(leaderboardPanelKey(channelId), messageId);
+}
+
+export async function getLeaderboardPanelSignature(
+  env: Env,
+  channelId: string,
+): Promise<string | null> {
+  return env.I18N_KV.get(leaderboardPanelSignatureKey(channelId));
+}
+
+export async function setLeaderboardPanelSignature(
+  env: Env,
+  channelId: string,
+  signature: string,
+): Promise<void> {
+  await env.I18N_KV.put(leaderboardPanelSignatureKey(channelId), signature);
 }
 
 export async function getTranslatorStats(env: Env): Promise<TranslatorStatsMap> {

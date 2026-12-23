@@ -74,6 +74,7 @@ import {
 import {
   getTranslatorRoleThreshold,
   maybeClearStickyPanel,
+  refreshLeaderboardPanel,
   welcomePanelSignature,
 } from "../recognition";
 
@@ -681,15 +682,16 @@ async function handleTranslateSetupCommand(
   const posted = await postChannelMessage(
     env,
     channelId,
-    buildWelcomePanel(getUiCopy("en"), stats, getTranslatorRoleThreshold(env)),
+    buildWelcomePanel(getUiCopy("en"), env.BUG_REPORTS_CHANNEL_ID),
   );
   await setWelcomePanelMessageId(env, channelId, posted.id);
   await setWelcomePanelSignature(env, channelId, welcomePanelSignature());
   const pinned = await pinChannelMessage(env, channelId, posted.id);
+  await refreshLeaderboardPanel(env, channelId, stats);
   return ephemeralText(
     pinned
-      ? `✅ Translation panel posted and pinned in <#${channelId}>.`
-      : `✅ Translation panel posted in <#${channelId}>. Pin it manually (or grant Manage Messages) so newcomers always see it!`,
+      ? `✅ Translation guide pinned and leaderboard posted in <#${channelId}>.`
+      : `✅ Translation guide and leaderboard posted in <#${channelId}>. Pin the guide manually (or grant Manage Messages) so newcomers always see it!`,
   );
 }
 

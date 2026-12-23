@@ -1,5 +1,7 @@
 import {
   clearStickyPanelMessageId,
+  getLeaderboardPanelMessageId,
+  getLeaderboardPanelSignature,
   getShoutoutQueue,
   getStickyPanelMessageId,
   getTranslatorStats,
@@ -8,6 +10,8 @@ import {
   hasAnyPendingInChannel,
   putShoutoutQueue,
   putTranslatorStats,
+  setLeaderboardPanelMessageId,
+  setLeaderboardPanelSignature,
   setWelcomePanelSignature,
 } from "./catalog/store";
 import {
@@ -16,21 +20,30 @@ import {
   editChannelMessage,
   postChannelMessage,
 } from "./discord/api";
-import { buildGeneralShoutout, buildWelcomePanel } from "./discord/embeds";
+import {
+  buildGeneralShoutout,
+  buildLeaderboardPanel,
+  buildWelcomePanel,
+} from "./discord/embeds";
 import type { Env, LocaleCode, SuggestionRecord, TranslatorStatsMap } from "./types";
 import { getUiCopy } from "./ui-copy";
 
 const DEFAULT_ROLE_THRESHOLD = 5;
 const DEFAULT_DEBOUNCE_MINUTES = 15;
 const DEFAULT_COOLDOWN_HOURS = 6;
-export const WELCOME_PANEL_VERSION = "v2";
+export const WELCOME_PANEL_VERSION = "v3";
+export const LEADERBOARD_PANEL_VERSION = "v1";
 
 export function currentMonthKey(nowIso = new Date().toISOString()): string {
   return nowIso.slice(0, 7);
 }
 
-export function welcomePanelSignature(nowIso = new Date().toISOString()): string {
-  return `${WELCOME_PANEL_VERSION}:${currentMonthKey(nowIso)}`;
+export function welcomePanelSignature(): string {
+  return WELCOME_PANEL_VERSION;
+}
+
+export function leaderboardPanelSignature(nowIso = new Date().toISOString()): string {
+  return `${LEADERBOARD_PANEL_VERSION}:${currentMonthKey(nowIso)}`;
 }
 
 export function getTranslatorRoleThreshold(env: Env): number {
@@ -53,23 +66,56 @@ function getCooldownMs(env: Env): number {
 export async function refreshWelcomePanel(
   env: Env,
   channelId: string,
-  statsOverride?: TranslatorStatsMap,
-  nowIso = new Date().toISOString(),
 ): Promise<boolean> {
   const welcomeMessageId = await getWelcomePanelMessageId(env, channelId);
   if (!welcomeMessageId) {
     return false;
   }
   try {
-    const stats = statsOverride ?? (await getTranslatorStats(env));
-    const threshold = getTranslatorRoleThreshold(env);
     await editChannelMessage(
       env,
       channelId,
       welcomeMessageId,
-      buildWelcomePanel(getUiCopy("en"), stats, threshold, nowIso),
+      buildWelcomePanel(getUiCopy("en"), env.BUG_REPORTS_CHANNEL_ID),
     );
-    await setWelcomePanelSignature(env, channelId, welcomePanelSignature(nowIso));
+    await setWelcomePanelSignature(env, channelId, welcomePanelSignature());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function refreshLeaderboardPanel(
+  env: Env,
+  channelId: string,
+  statsOverride?: TranslatorStatsMap,
+  nowIso = new Date().toISOString(),
+): Promise<boolean> {
+  const existingId = await getLeaderboardPanelMessageId(env, channelId);
+  if (!existingId && !(await getWelcomePanelMessageId(env, channelId))) {
+    return false;
+  }
+  try {
+    const stats = statsOverride ?? (await getTranslatorStats(env));
+    const threshold = getTranslatorRoleThreshold(env);
+    const payload = buildLeaderboardPanel(stats, threshold, nowIso);
+
+    if (existingId) {
+      try {
+        await editChannelMessage(env, channelId, existingId, payload);
+        await setLeaderboardPanelSignature(env, channelId, leaderboardPanelSignature(nowIso));
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "";
+        if (!msg.includes("(404)") && !msg.includes("10008")) {
+          return false;
+        }
+      }
+    }
+
+    const posted = await postChannelMessage(env, channelId, payload);
+    await setLeaderboardPanelMessageId(env, channelId, posted.id);
+    await setLeaderboardPanelSignature(env, channelId, leaderboardPanelSignature(nowIso));
     return true;
   } catch {
     return false;
@@ -84,12 +130,23 @@ export async function refreshWelcomePanelIfOutdated(
   if (!defaultChannelId) {
     return false;
   }
-  const desired = welcomePanelSignature(nowIso);
-  const current = await getWelcomePanelSignature(env, defaultChannelId);
-  if (current === desired) {
-    return false;
+  let changed = false;
+
+  const desiredWelcome = welcomePanelSignature();
+  const currentWelcome = await getWelcomePanelSignature(env, defaultChannelId);
+  if (currentWelcome !== desiredWelcome) {
+    changed = (await refreshWelcomePanel(env, defaultChannelId)) || changed;
   }
-  return refreshWelcomePanel(env, defaultChannelId, undefined, nowIso);
+
+  const desiredBoard = leaderboardPanelSignature(nowIso);
+  const currentBoard = await getLeaderboardPanelSignature(env, defaultChannelId);
+  const boardMessageId = await getLeaderboardPanelMessageId(env, defaultChannelId);
+  if (!boardMessageId || currentBoard !== desiredBoard) {
+    changed =
+      (await refreshLeaderboardPanel(env, defaultChannelId, undefined, nowIso)) || changed;
+  }
+
+  return changed;
 }
 
 export async function maybeClearStickyPanel(env: Env, channelId: string): Promise<void> {
@@ -212,10 +269,10 @@ export async function recordApprovedSuggestions(
   await putTranslatorStats(env, stats);
   await putShoutoutQueue(env, queue);
 
-  // Refresh pinned welcome panel(s) in-place with updated leaderboard
+  // Refresh dedicated monthly leaderboard message in-place
   const defaultChannelId = env.DISCORD_DEFAULT_CHANNEL_ID?.trim();
   if (defaultChannelId) {
-    await refreshWelcomePanel(env, defaultChannelId, stats, nowIso);
+    await refreshLeaderboardPanel(env, defaultChannelId, stats, nowIso);
   }
 
   return fresh;

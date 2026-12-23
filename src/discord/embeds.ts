@@ -92,68 +92,23 @@ function formatUtcMonthName(monthKey: string): string {
 
 export function buildWelcomePanel(
   copy: UiCopy,
-  stats?: TranslatorStatsMap,
-  roleThreshold = 5,
-  nowIso = new Date().toISOString(),
+  bugReportsChannelId?: string,
 ): DiscordMessagePayload {
+  const bugLink = bugReportsChannelId?.trim()
+    ? `<#${bugReportsChannelId.trim()}>`
+    : "#bug-reports";
+
   const descriptionLines = [
     copy.panelDesc,
     "",
-    "1️⃣ Click **Suggest translation** below",
-    "2️⃣ Search a few words you saw in the app",
-    "3️⃣ Pick the line, type a better version, and send it",
+    "1️⃣ Click **Suggest translation**",
+    "2️⃣ Search a few words from the app",
+    "3️⃣ Send a better version",
     "",
-    "📌 **Guidelines:** Keep text short and easy to read (1–2 words for buttons/labels) and leave words in `{brackets}` like `{name}` as they are. Report missing or cut-off text in #bug-reports.",
+    "• Keep buttons & menus short (1–2 words)",
+    "• Leave `{name}` as is — Irori fills it in automatically",
+    `• Missing or cut-off text? Post in ${bugLink}`,
   ];
-
-  const monthKey = nowIso.slice(0, 7);
-  const monthLabel = formatUtcMonthName(monthKey);
-
-  const sorted = Object.values(stats ?? {})
-    .map((entry) => {
-      const active =
-        entry.monthly?.month === monthKey
-          ? entry.monthly
-          : !entry.monthly && entry.updatedAt.slice(0, 7) === monthKey
-            ? { month: monthKey, count: entry.count, locales: entry.locales }
-            : null;
-      if (!active || active.count <= 0) {
-        return null;
-      }
-      return {
-        username: entry.username,
-        count: active.count,
-        locales: active.locales,
-        roleGranted: entry.roleGranted,
-      };
-    })
-    .filter((row): row is NonNullable<typeof row> => row !== null)
-    .sort((a, b) => b.count - a.count || a.username.localeCompare(b.username))
-    .slice(0, 5);
-
-  if (sorted.length > 0) {
-    descriptionLines.push("", `🏆 **Top Translators ${monthLabel}**`);
-    for (let i = 0; i < sorted.length; i += 1) {
-      const entry = sorted[i]!;
-      const medal = RANK_EMOJIS[i] ?? "•";
-      const flags = entry.locales
-        .slice(0, 4)
-        .map((code) => getLocaleInfo(code).flag)
-        .join(" ");
-      const roleStar = entry.roleGranted ? " 🌍" : "";
-      descriptionLines.push(
-        `${medal} **@${entry.username}**${roleStar} · **${entry.count}** ${flags}`.trim(),
-      );
-    }
-    descriptionLines.push(
-      `-# Reach ${roleThreshold} accepted edits (all-time) to unlock the 🌍 Translator role!`,
-    );
-  } else {
-    descriptionLines.push(
-      "",
-      `🏆 **Top Translators ${monthLabel}** — Be the first this month! Reach ${roleThreshold} accepted edits (all-time) to unlock the 🌍 Translator role!`,
-    );
-  }
 
   const embed: DiscordEmbed = {
     title: `🌍 ${copy.panelTitle}`,
@@ -180,6 +135,72 @@ export function buildWelcomePanel(
   return {
     embeds: [embed],
     components: [row],
+    allowed_mentions: { parse: [] },
+  };
+}
+
+export function buildLeaderboardPanel(
+  stats?: TranslatorStatsMap,
+  roleThreshold = 5,
+  nowIso = new Date().toISOString(),
+): DiscordMessagePayload {
+  const monthKey = nowIso.slice(0, 7);
+  const monthLabel = formatUtcMonthName(monthKey);
+
+  const sorted = Object.values(stats ?? {})
+    .map((entry) => {
+      const active =
+        entry.monthly?.month === monthKey
+          ? entry.monthly
+          : !entry.monthly && entry.updatedAt.slice(0, 7) === monthKey
+            ? { month: monthKey, count: entry.count, locales: entry.locales }
+            : null;
+      if (!active || active.count <= 0) {
+        return null;
+      }
+      return {
+        username: entry.username,
+        count: active.count,
+        locales: active.locales,
+        roleGranted: entry.roleGranted,
+      };
+    })
+    .filter((row): row is NonNullable<typeof row> => row !== null)
+    .sort((a, b) => b.count - a.count || a.username.localeCompare(b.username))
+    .slice(0, 5);
+
+  const lines: string[] = [];
+  if (sorted.length > 0) {
+    for (let i = 0; i < sorted.length; i += 1) {
+      const entry = sorted[i]!;
+      const medal = RANK_EMOJIS[i] ?? "•";
+      const flags = entry.locales
+        .slice(0, 4)
+        .map((code) => getLocaleInfo(code).flag)
+        .join(" ");
+      const roleStar = entry.roleGranted ? " 🌍" : "";
+      lines.push(
+        `${medal} **@${entry.username}**${roleStar} · **${entry.count}** ${flags}`.trim(),
+      );
+    }
+    lines.push(
+      "",
+      `-# ${roleThreshold} accepted edits (all-time) unlock the 🌍 Translator role.`,
+    );
+  } else {
+    lines.push(
+      `Be the first this month! ${roleThreshold} accepted edits (all-time) unlock the 🌍 Translator role.`,
+    );
+  }
+
+  return {
+    embeds: [
+      {
+        title: `🏆 Top Translators ${monthLabel}`,
+        description: lines.join("\n"),
+        color: COLOR_BRAND,
+      },
+    ],
     allowed_mentions: { parse: [] },
   };
 }
