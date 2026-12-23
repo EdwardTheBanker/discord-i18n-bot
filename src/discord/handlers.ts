@@ -19,6 +19,8 @@ import {
   putDraft,
   putSuggestion,
   setEntryNotice,
+  setLeaderboardPanelMessageId,
+  setLeaderboardPanelSignature,
   setStickyPanelMessageId,
   setUserLocale,
   setWelcomePanelMessageId,
@@ -64,6 +66,7 @@ import {
 import {
   buildLanguagePicker,
   buildLanguageSelectOptions,
+  buildLeaderboardPanel,
   buildPreviewMessage,
   buildRejectionDm,
   buildStickyPanel,
@@ -73,8 +76,8 @@ import {
 } from "./embeds";
 import {
   getTranslatorRoleThreshold,
+  leaderboardPanelSignature,
   maybeClearStickyPanel,
-  refreshLeaderboardPanel,
   welcomePanelSignature,
 } from "../recognition";
 
@@ -679,6 +682,15 @@ async function handleTranslateSetupCommand(
     return ephemeralText("❌ Could not detect current channel.");
   }
   const stats = await getTranslatorStats(env);
+  const nowIso = new Date().toISOString();
+  const board = await postChannelMessage(
+    env,
+    channelId,
+    buildLeaderboardPanel(stats, getTranslatorRoleThreshold(env), nowIso),
+  );
+  await setLeaderboardPanelMessageId(env, channelId, board.id);
+  await setLeaderboardPanelSignature(env, channelId, leaderboardPanelSignature(nowIso));
+
   const posted = await postChannelMessage(
     env,
     channelId,
@@ -687,11 +699,10 @@ async function handleTranslateSetupCommand(
   await setWelcomePanelMessageId(env, channelId, posted.id);
   await setWelcomePanelSignature(env, channelId, welcomePanelSignature());
   const pinned = await pinChannelMessage(env, channelId, posted.id);
-  await refreshLeaderboardPanel(env, channelId, stats);
   return ephemeralText(
     pinned
-      ? `✅ Translation guide pinned and leaderboard posted in <#${channelId}>.`
-      : `✅ Translation guide and leaderboard posted in <#${channelId}>. Pin the guide manually (or grant Manage Messages) so newcomers always see it!`,
+      ? `✅ Leaderboard posted and translation guide pinned below it in <#${channelId}>.`
+      : `✅ Leaderboard and translation guide posted in <#${channelId}>. Pin the guide manually (or grant Manage Messages) so newcomers always see it!`,
   );
 }
 

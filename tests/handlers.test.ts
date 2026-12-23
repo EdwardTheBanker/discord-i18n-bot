@@ -465,6 +465,45 @@ describe("Discord interaction flows (v3 streamlined UX)", () => {
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true);
   });
 
+  it("posts leaderboard above and pinned translation guide below on /translate-setup", async () => {
+    const env = makeEnv();
+    const { ctx } = makeCtx();
+
+    let count = 0;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      count += 1;
+      return new Response(JSON.stringify({ id: `msg-setup-${count}`, channel_id: "chan-translations" }), {
+        status: 200,
+      });
+    });
+
+    const resp = await handleInteraction(
+      env,
+      {
+        id: "setup-1",
+        application_id: "app",
+        type: 2,
+        token: "t",
+        channel_id: "chan-translations",
+        member: { user: { id: "admin1", username: "edward" }, roles: [], permissions: "8" },
+        data: { name: "translate-setup" },
+      },
+      ctx,
+    );
+
+    expect(resp.type).toBe(4);
+    const postCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(postCalls).toHaveLength(2);
+    const firstBody = JSON.parse(String(postCalls[0]?.[1]?.body));
+    const secondBody = JSON.parse(String(postCalls[1]?.[1]?.body));
+    expect(firstBody.embeds[0].title).toContain("Top Translators");
+    expect(secondBody.embeds[0].title).toContain("Help translate Irori");
+
+    // Pin targets the second message (the guide below the leaderboard)
+    const pinCall = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(String(pinCall?.[0])).toContain("/pins/msg-setup-2");
+  });
+
   it("deletes card immediately on Edit & Approve and reposts an error card if dispatch fails", async () => {
     const env = makeEnv();
     await seedPtBr(env);
