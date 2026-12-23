@@ -79,7 +79,7 @@ const EN: UiCopy = {
   panelTitle: "Help translate Irori",
   panelDesc: "See a typo or awkward line in Irori? Help fix it in seconds.",
   stickyDesc: "See an awkward line in Irori? Tap below to fix it.",
-  btnSuggest: "Suggest translation",
+  btnSuggest: "Translate",
   btnSuggestAnother: "Suggest another",
   btnChangeLang: "Language",
   btnWriteSuggestion: "Write suggestion",
@@ -98,7 +98,7 @@ const EN: UiCopy = {
   missingLanguageDesc: "Request a new language for Irori",
   missingLanguageReply: "Irori currently ships 18 translated languages. To request a new language (and volunteer to help translate it), open a post in {ideasChannel}!",
   pickLanguagePrompt: "Choose the language you want to translate:",
-  languageSaved: "Language set to **{lang}**. Click **Suggest translation** to search a phrase.",
+  languageSaved: "Language set to **{lang}**. Click **Translate** to search a line.",
   searchModalTitle: "Find text ({lang})",
   searchModalTitleGeneric: "Find Irori text",
   searchInputLabel: "What text did you see in Irori?",
@@ -153,7 +153,7 @@ const PT_BR: Partial<UiCopy> = {
   panelTitle: "Ajude a traduzir o Irori",
   panelDesc: "Viu algum erro ou frase estranha no Irori? Corrija em segundos.",
   stickyDesc: "Viu alguma frase estranha no Irori? Clique abaixo para corrigir.",
-  btnSuggest: "Sugerir tradução",
+  btnSuggest: "Traduzir",
   btnSuggestAnother: "Sugerir outra",
   btnChangeLang: "Idioma",
   btnWriteSuggestion: "Escrever sugestão",
@@ -172,7 +172,7 @@ const PT_BR: Partial<UiCopy> = {
   missingLanguageDesc: "Pedir um novo idioma no Irori",
   missingLanguageReply: "O Irori atualmente tem 18 idiomas traduzidos. Para pedir um novo idioma (e se voluntariar para traduzir), abra um post em {ideasChannel}!",
   pickLanguagePrompt: "Escolha o idioma que você quer traduzir:",
-  languageSaved: "Idioma definido para **{lang}**. Clique em **Sugerir tradução** para buscar uma frase.",
+  languageSaved: "Idioma definido para **{lang}**. Clique em **Traduzir** para buscar uma frase.",
   searchModalTitle: "Buscar texto ({lang})",
   searchModalTitleGeneric: "Buscar texto do Irori",
   searchInputLabel: "Qual texto você viu no Irori?",
@@ -215,7 +215,7 @@ const PT_BR: Partial<UiCopy> = {
 
 const ES: Partial<UiCopy> = {
   panelTitle: "Ayuda a traducir Irori",
-  btnSuggest: "Sugerir traducción",
+  btnSuggest: "Traducir",
   btnSuggestAnother: "Sugerir otra",
   btnChangeLang: "Idioma",
   btnWriteSuggestion: "Escribir sugerencia",
@@ -244,7 +244,7 @@ const ES: Partial<UiCopy> = {
 };
 
 const DE: Partial<UiCopy> = {
-  btnSuggest: "Übersetzung vorschlagen",
+  btnSuggest: "Übersetzen",
   btnSuggestAnother: "Weitere vorschlagen",
   btnChangeLang: "Sprache",
   btnFixDraft: "Manuell bearbeiten",
@@ -265,7 +265,7 @@ const DE: Partial<UiCopy> = {
 };
 
 const FR: Partial<UiCopy> = {
-  btnSuggest: "Suggérer une traduction",
+  btnSuggest: "Traduire",
   btnSuggestAnother: "Suggérer une autre",
   btnChangeLang: "Langue",
   btnFixDraft: "Modifier manuellement",
@@ -286,7 +286,7 @@ const FR: Partial<UiCopy> = {
 };
 
 const IT: Partial<UiCopy> = {
-  btnSuggest: "Suggerisci traduzione",
+  btnSuggest: "Traduci",
   btnSuggestAnother: "Suggerisci un'altra",
   btnChangeLang: "Lingua",
   btnAutoFixPlaceholder: "Correggi in {{token}} e invia",
@@ -301,7 +301,7 @@ const IT: Partial<UiCopy> = {
 };
 
 const NL: Partial<UiCopy> = {
-  btnSuggest: "Vertaling voorstellen",
+  btnSuggest: "Vertalen",
   btnSuggestAnother: "Nog een voorstellen",
   btnChangeLang: "Taal",
   btnAutoFixPlaceholder: "Corrigeer naar {{token}} & verstuur",
@@ -316,7 +316,7 @@ const NL: Partial<UiCopy> = {
 };
 
 const PL: Partial<UiCopy> = {
-  btnSuggest: "Zaproponuj tłumaczenie",
+  btnSuggest: "Przetłumacz",
   btnSuggestAnother: "Zaproponuj kolejne",
   btnChangeLang: "Język",
   btnAutoFixPlaceholder: "Popraw na {{token}} i wyślij",
@@ -331,7 +331,7 @@ const PL: Partial<UiCopy> = {
 };
 
 const CS: Partial<UiCopy> = {
-  btnSuggest: "Navrhnout překlad",
+  btnSuggest: "Přeložit",
   btnSuggestAnother: "Navrhnout další",
   btnChangeLang: "Jazyk",
   btnEditMine: "Upravit",
@@ -345,7 +345,7 @@ const CS: Partial<UiCopy> = {
 };
 
 const RO: Partial<UiCopy> = {
-  btnSuggest: "Sugerează traducere",
+  btnSuggest: "Tradu",
   btnSuggestAnother: "Sugerează alta",
   btnChangeLang: "Limbă",
   btnEditMine: "Editează",
@@ -359,7 +359,7 @@ const RO: Partial<UiCopy> = {
 };
 
 const SV: Partial<UiCopy> = {
-  btnSuggest: "Föreslå översättning",
+  btnSuggest: "Översätt",
   btnSuggestAnother: "Föreslå en till",
   btnChangeLang: "Språk",
   btnEditMine: "Redigera",
@@ -373,7 +373,7 @@ const SV: Partial<UiCopy> = {
 };
 
 const TR: Partial<UiCopy> = {
-  btnSuggest: "Çeviri öner",
+  btnSuggest: "Çevir",
   btnSuggestAnother: "Başka öner",
   btnChangeLang: "Dil",
   btnAutoFixPlaceholder: "{{token}} olarak düzelt ve gönder",
@@ -388,7 +388,7 @@ const TR: Partial<UiCopy> = {
 };
 
 const RU: Partial<UiCopy> = {
-  btnSuggest: "Предложить перевод",
+  btnSuggest: "Перевести",
   btnSuggestAnother: "Предложить ещё",
   btnChangeLang: "Язык",
   btnAutoFixPlaceholder: "Исправить на {{token}} и отправить",
@@ -403,7 +403,7 @@ const RU: Partial<UiCopy> = {
 };
 
 const UK: Partial<UiCopy> = {
-  btnSuggest: "Запропонувати переклад",
+  btnSuggest: "Перекласти",
   btnSuggestAnother: "Запропонувати ще",
   btnChangeLang: "Мова",
   btnAutoFixPlaceholder: "Виправити на {{token}} і надіслати",
@@ -418,7 +418,7 @@ const UK: Partial<UiCopy> = {
 };
 
 const JA: Partial<UiCopy> = {
-  btnSuggest: "翻訳を提案",
+  btnSuggest: "翻訳",
   btnSuggestAnother: "もう1件提案",
   btnChangeLang: "言語",
   btnAutoFixPlaceholder: "{{token}} に修正して送信",
@@ -435,7 +435,7 @@ const JA: Partial<UiCopy> = {
 };
 
 const KO: Partial<UiCopy> = {
-  btnSuggest: "번역 제안",
+  btnSuggest: "번역",
   btnSuggestAnother: "하나 더 제안",
   btnChangeLang: "언어",
   btnAutoFixPlaceholder: "{{token}}(으)로 수정 후 전송",
@@ -450,7 +450,7 @@ const KO: Partial<UiCopy> = {
 };
 
 const ZH_HANS: Partial<UiCopy> = {
-  btnSuggest: "提交翻译建议",
+  btnSuggest: "翻译",
   btnSuggestAnother: "再提一条",
   btnChangeLang: "语言",
   btnAutoFixPlaceholder: "修正为 {{token}} 并发送",
@@ -465,7 +465,7 @@ const ZH_HANS: Partial<UiCopy> = {
 };
 
 const ZH_HANT: Partial<UiCopy> = {
-  btnSuggest: "提交翻譯建議",
+  btnSuggest: "翻譯",
   btnSuggestAnother: "再提一條",
   btnChangeLang: "語言",
   btnAutoFixPlaceholder: "修正為 {{token}} 並送出",

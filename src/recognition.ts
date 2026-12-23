@@ -31,7 +31,7 @@ import { getUiCopy } from "./ui-copy";
 const DEFAULT_ROLE_THRESHOLD = 5;
 const DEFAULT_DEBOUNCE_MINUTES = 15;
 const DEFAULT_COOLDOWN_HOURS = 6;
-export const WELCOME_PANEL_VERSION = "v3";
+export const WELCOME_PANEL_VERSION = "v4";
 export const LEADERBOARD_PANEL_VERSION = "v1";
 
 export function currentMonthKey(nowIso = new Date().toISOString()): string {

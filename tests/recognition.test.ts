@@ -138,12 +138,16 @@ describe("recognition, role milestone, shout-outs, and clean queue", () => {
 
     const panel = buildWelcomePanel(getUiCopy("en"), "1577768148306755694");
     const desc = panel.embeds?.[0]?.description ?? "";
-    expect(desc).toContain("1️⃣ Click **Suggest translation**");
+    expect(desc).toContain("1️⃣ Click **Translate**");
+    expect(desc).toContain("Use **Language** anytime");
     expect(desc).toContain("Leave `{name}` as is");
     expect(desc).toContain("<#1577768148306755694>");
     expect(desc).not.toContain("brackets");
     expect(desc).not.toContain("labels");
     expect(desc).not.toContain("Top Translators");
+    const buttons = panel.components?.[0]?.components ?? [];
+    expect(buttons[0]).toMatchObject({ label: "🌍 Translate" });
+    expect(buttons[1]).toMatchObject({ label: "🌐 Language" });
 
     const board = buildLeaderboardPanel(
       await getTranslatorStats(env),

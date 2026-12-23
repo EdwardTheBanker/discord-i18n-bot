@@ -1,4 +1,4 @@
-import type { DiscordMessagePayload, Env } from "../types";
+import type { DiscordGuildMember, DiscordMessagePayload, Env } from "../types";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -58,6 +58,22 @@ async function discordRequest<T>(
   }
 
   throw new Error(`Discord API ${init.method} ${path} exhausted retries`);
+}
+
+export async function listGuildMembers(
+  env: Env,
+  guildId: string,
+  limit = 1000,
+  after?: string,
+): Promise<DiscordGuildMember[]> {
+  const qs = new URLSearchParams({ limit: String(Math.min(1000, Math.max(1, limit))) });
+  if (after) {
+    qs.set("after", after);
+  }
+  return discordRequest<DiscordGuildMember[]>(`/guilds/${guildId}/members?${qs.toString()}`, {
+    method: "GET",
+    botToken: env.DISCORD_BOT_TOKEN,
+  });
 }
 
 export async function postChannelMessage(

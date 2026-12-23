@@ -188,6 +188,20 @@ export interface DiscordUser {
   global_name?: string | null;
 }
 
+export interface DiscordGuildMember {
+  user?: DiscordUser & { bot?: boolean };
+  joined_at: string;
+  nick?: string | null;
+}
+
+export interface WelcomeWatcherStatus {
+  ok: boolean;
+  initialized: boolean;
+  memberCount?: number;
+  lastError?: string | null;
+  checkedAt: string;
+}
+
 export interface DiscordMember {
   user?: DiscordUser;
   roles: string[];

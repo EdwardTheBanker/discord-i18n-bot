@@ -101,10 +101,11 @@ export function buildWelcomePanel(
   const descriptionLines = [
     copy.panelDesc,
     "",
-    "1️⃣ Click **Suggest translation**",
+    "1️⃣ Click **Translate** (pick a language inside if asked)",
     "2️⃣ Search a few words from the app",
     "3️⃣ Send a better version",
     "",
+    "• Use **Language** anytime to switch languages",
     "• Keep buttons & menus short (1–2 words)",
     "• Leave `{name}` as is — Irori fills it in automatically",
     `• Missing or cut-off text? Post in ${bugLink}`,
@@ -528,7 +529,7 @@ export function buildGeneralShoutout(
   const channelMention = translationsChannelId ? `<#${translationsChannelId}>` : "**#translations**";
   lines.push(
     "",
-    `Spot a weird button or funny wording in Irori? Hop into ${channelMention} and tap **Suggest translation** — it takes like 10 seconds! 🚀`,
+    `Spot a weird button or funny wording in Irori? Hop into ${channelMention} and tap **Translate** — it takes like 10 seconds! 🚀`,
   );
 
   return {

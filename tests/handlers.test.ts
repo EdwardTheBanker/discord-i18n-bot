@@ -465,9 +465,9 @@ describe("Discord interaction flows (v3 streamlined UX)", () => {
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true);
   });
 
-  it("posts leaderboard above and pinned translation guide below on /translate-setup", async () => {
+  it("posts leaderboard above and pinned translation guide below on /translate-setup (deferred)", async () => {
     const env = makeEnv();
-    const { ctx } = makeCtx();
+    const { ctx, pending } = makeCtx();
 
     let count = 0;
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
@@ -491,7 +491,9 @@ describe("Discord interaction flows (v3 streamlined UX)", () => {
       ctx,
     );
 
-    expect(resp.type).toBe(4);
+    expect(resp.type).toBe(5);
+    await Promise.all(pending);
+
     const postCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
     expect(postCalls).toHaveLength(2);
     const firstBody = JSON.parse(String(postCalls[0]?.[1]?.body));
@@ -502,6 +504,11 @@ describe("Discord interaction flows (v3 streamlined UX)", () => {
     // Pin targets the second message (the guide below the leaderboard)
     const pinCall = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
     expect(String(pinCall?.[0])).toContain("/pins/msg-setup-2");
+    // Final deferred ephemeral reply via webhook PATCH
+    const webhookEdit = fetchMock.mock.calls.find(([url, init]) =>
+      String(url).includes("/webhooks/app/t/messages/@original") && init?.method === "PATCH",
+    );
+    expect(webhookEdit).toBeDefined();
   });
 
   it("deletes card immediately on Edit & Approve and reposts an error card if dispatch fails", async () => {

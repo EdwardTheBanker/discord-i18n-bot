@@ -3,7 +3,7 @@ main = "src/index.ts"
 compatibility_date = "2025-04-01"
 
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["*/1 * * * *", "*/15 * * * *"]
 
 [[kv_namespaces]]
 binding = "I18N_KV"

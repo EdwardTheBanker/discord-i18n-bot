@@ -670,10 +670,11 @@ async function handleTranslateStatusCommand(
   };
 }
 
-async function handleTranslateSetupCommand(
+function handleTranslateSetupCommand(
   env: Env,
   interaction: DiscordInteraction,
-): Promise<DiscordInteractionResponse> {
+  ctx: ExecutionContext,
+): DiscordInteractionResponse {
   if (!isServerAdmin(interaction.member)) {
     return ephemeralText("❌ Only server administrators can post the translation panel.");
   }
@@ -681,29 +682,46 @@ async function handleTranslateSetupCommand(
   if (!channelId) {
     return ephemeralText("❌ Could not detect current channel.");
   }
-  const stats = await getTranslatorStats(env);
-  const nowIso = new Date().toISOString();
-  const board = await postChannelMessage(
-    env,
-    channelId,
-    buildLeaderboardPanel(stats, getTranslatorRoleThreshold(env), nowIso),
-  );
-  await setLeaderboardPanelMessageId(env, channelId, board.id);
-  await setLeaderboardPanelSignature(env, channelId, leaderboardPanelSignature(nowIso));
 
-  const posted = await postChannelMessage(
-    env,
-    channelId,
-    buildWelcomePanel(getUiCopy("en"), env.BUG_REPORTS_CHANNEL_ID),
+  ctx.waitUntil(
+    (async () => {
+      try {
+        const stats = await getTranslatorStats(env);
+        const nowIso = new Date().toISOString();
+        const board = await postChannelMessage(
+          env,
+          channelId,
+          buildLeaderboardPanel(stats, getTranslatorRoleThreshold(env), nowIso),
+        );
+        await setLeaderboardPanelMessageId(env, channelId, board.id);
+        await setLeaderboardPanelSignature(env, channelId, leaderboardPanelSignature(nowIso));
+
+        const posted = await postChannelMessage(
+          env,
+          channelId,
+          buildWelcomePanel(getUiCopy("en"), env.BUG_REPORTS_CHANNEL_ID),
+        );
+        await setWelcomePanelMessageId(env, channelId, posted.id);
+        await setWelcomePanelSignature(env, channelId, welcomePanelSignature());
+        const pinned = await pinChannelMessage(env, channelId, posted.id);
+        await editOriginalInteractionResponse(interaction.application_id, interaction.token, {
+          content: pinned
+            ? `✅ Leaderboard posted and translation guide pinned below it in <#${channelId}>.`
+            : `✅ Leaderboard and translation guide posted in <#${channelId}>. Pin the guide manually (or grant Manage Messages) so newcomers always see it!`,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to post translation panel.";
+        await editOriginalInteractionResponse(interaction.application_id, interaction.token, {
+          content: `❌ ${msg}`,
+        });
+      }
+    })(),
   );
-  await setWelcomePanelMessageId(env, channelId, posted.id);
-  await setWelcomePanelSignature(env, channelId, welcomePanelSignature());
-  const pinned = await pinChannelMessage(env, channelId, posted.id);
-  return ephemeralText(
-    pinned
-      ? `✅ Leaderboard posted and translation guide pinned below it in <#${channelId}>.`
-      : `✅ Leaderboard and translation guide posted in <#${channelId}>. Pin the guide manually (or grant Manage Messages) so newcomers always see it!`,
-  );
+
+  return {
+    type: RESPONSE_DEFERRED_CHANNEL_MESSAGE,
+    data: { flags: FLAG_EPHEMERAL },
+  };
 }
 
 async function triggerApplyInBackground(
@@ -1435,7 +1453,7 @@ export async function handleInteraction(
       case "translate-status":
         return handleTranslateStatusCommand(env, interaction, ctx);
       case "translate-setup":
-        return handleTranslateSetupCommand(env, interaction);
+        return handleTranslateSetupCommand(env, interaction, ctx);
       default:
         return ephemeralText("❌ Unknown command.");
     }

@@ -1,8 +1,10 @@
+import { getWelcomeWatcherStatus } from "./catalog/store";
 import { handleInteraction } from "./discord/handlers";
 import { verifyDiscordSignature } from "./discord/verify";
 import { handleInternalRequest } from "./internal/routes";
 import { flushGeneralShoutoutIfReady, refreshWelcomePanelIfOutdated } from "./recognition";
 import type { DiscordInteraction, Env } from "./types";
+import { checkAndWelcomeNewMembers } from "./welcome";
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -16,7 +18,8 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/health" && request.method === "GET") {
-      return json({ ok: true, service: "irori-discord-i18n-bot" });
+      const welcomeWatcher = env.I18N_KV ? await getWelcomeWatcherStatus(env) : null;
+      return json({ ok: true, service: "irori-discord-i18n-bot", welcomeWatcher });
     }
 
     if (url.pathname.startsWith("/internal/")) {
@@ -52,12 +55,13 @@ export default {
     return json({ error: "Not found" }, 404);
   },
 
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(
-      Promise.all([
-        flushGeneralShoutoutIfReady(env),
-        refreshWelcomePanelIfOutdated(env),
-      ]),
-    );
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    const tasks: Array<Promise<unknown>> = [checkAndWelcomeNewMembers(env)];
+    // Run shout-out & panel refresh on the 15-min schedule (or manual triggers),
+    // keeping the 1-min tick lightweight on KV reads.
+    if (!controller.cron || controller.cron === "*/15 * * * *") {
+      tasks.push(flushGeneralShoutoutIfReady(env), refreshWelcomePanelIfOutdated(env));
+    }
+    ctx.waitUntil(Promise.all(tasks));
   },
 };

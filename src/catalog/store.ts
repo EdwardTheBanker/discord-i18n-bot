@@ -8,6 +8,7 @@ import type {
   ShoutoutQueueState,
   SuggestionRecord,
   TranslatorStatsMap,
+  WelcomeWatcherStatus,
 } from "../types";
 import { LOCALES } from "../locales";
 
@@ -21,6 +22,7 @@ const ISOLATE_CACHE_TTL_MS = 60_000;
 const USER_LOCALE_TTL_SECONDS = 180 * 24 * 60 * 60;
 const SUGGESTION_TTL_SECONDS = 60 * 24 * 60 * 60;
 const APPROVED_ITEM_TTL_SECONDS = 7 * 24 * 60 * 60;
+const WELCOMED_MEMBER_TTL_SECONDS = 30 * 24 * 60 * 60;
 const DRAFT_TTL_SECONDS = 600;
 const DEFAULT_COOLDOWN_SECONDS = 30;
 
@@ -88,6 +90,12 @@ function leaderboardPanelSignatureKey(channelId: string): string {
 
 const TRANSLATOR_STATS_KEY = "translator_stats";
 const SHOUTOUT_QUEUE_KEY = "general_shoutout_queue";
+const WELCOME_BASELINE_KEY = "welcome_baseline_iso";
+const WELCOME_WATCHER_STATUS_KEY = "welcome_watcher_status";
+
+function welcomedMemberKey(userId: string): string {
+  return `welcomed_member:${userId}`;
+}
 
 export function clearMemoryCache(): void {
   memoryCache.clear();
@@ -257,6 +265,39 @@ export async function setLeaderboardPanelSignature(
   signature: string,
 ): Promise<void> {
   await env.I18N_KV.put(leaderboardPanelSignatureKey(channelId), signature);
+}
+
+export async function getWelcomeBaselineIso(env: Env): Promise<string | null> {
+  return env.I18N_KV.get(WELCOME_BASELINE_KEY);
+}
+
+export async function setWelcomeBaselineIso(env: Env, iso: string): Promise<void> {
+  await env.I18N_KV.put(WELCOME_BASELINE_KEY, iso);
+}
+
+export async function hasWelcomedMember(env: Env, userId: string): Promise<boolean> {
+  return (await env.I18N_KV.get(welcomedMemberKey(userId))) !== null;
+}
+
+export async function markMemberWelcomed(env: Env, userId: string): Promise<void> {
+  await env.I18N_KV.put(welcomedMemberKey(userId), "1", {
+    expirationTtl: WELCOMED_MEMBER_TTL_SECONDS,
+  });
+}
+
+export async function getWelcomeWatcherStatus(env: Env): Promise<WelcomeWatcherStatus | null> {
+  const raw = await env.I18N_KV.get(WELCOME_WATCHER_STATUS_KEY, "json");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  return raw as WelcomeWatcherStatus;
+}
+
+export async function setWelcomeWatcherStatus(
+  env: Env,
+  status: WelcomeWatcherStatus,
+): Promise<void> {
+  await env.I18N_KV.put(WELCOME_WATCHER_STATUS_KEY, JSON.stringify(status));
 }
 
 export async function getTranslatorStats(env: Env): Promise<TranslatorStatsMap> {
