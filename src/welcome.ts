@@ -1,9 +1,11 @@
 import {
   getWelcomeBaselineIso,
+  getWelcomeVariantIndex,
   getWelcomeWatcherStatus,
   hasWelcomedMember,
   markMemberWelcomed,
   setWelcomeBaselineIso,
+  setWelcomeVariantIndex,
   setWelcomeWatcherStatus,
 } from "./catalog/store";
 import { listGuildMembers, postChannelMessage } from "./discord/api";
@@ -13,19 +15,23 @@ const MAX_PAGES = 10;
 const MAX_WELCOMES_PER_TICK = 5;
 const MAX_JOIN_AGE_MS = 24 * 60 * 60 * 1000;
 
+export const WELCOME_MESSAGE_COUNT = 10;
+
 export function buildMemberWelcomeMessage(
   userId: string,
-  translationsChannelId?: string,
   variantIndex = 0,
 ): DiscordMessagePayload {
-  const channelMention = translationsChannelId?.trim()
-    ? `<#${translationsChannelId.trim()}>`
-    : "#translations";
-
   const variants = [
-    `Welcome to Irori, <@${userId}>! Pull up a chair by the hearth — check out ${channelMention} if you ever spot a typo in your language. 🔥`,
-    `Hey <@${userId}>, welcome to the hearth! Feel free to look around or help polish translations in ${channelMention}. 🔥`,
-    `Glad you're here, <@${userId}>! Welcome to Irori — jump into ${channelMention} anytime if you spot an awkward line in the app. 🔥`,
+    `hey <@${userId}>, welcome in! grab a spot by the fire 🔥`,
+    `oh nice, <@${userId}> made it. welcome to Irori!`,
+    `welcome <@${userId}>, glad you're here`,
+    `pull up a chair, <@${userId}>. cozy timing`,
+    `hey <@${userId}>, good to have you around the fire`,
+    `yo <@${userId}>, welcome in. what are you playing lately?`,
+    `welcome to Irori, <@${userId}>! plenty of room by the hearth 🔥`,
+    `<@${userId}> just wandered in. hey, welcome!`,
+    `hey <@${userId}>, make yourself at home`,
+    `welcome <@${userId}>! always room for one more around the fire`,
   ];
 
   const idx = Math.abs(variantIndex) % variants.length;
@@ -65,8 +71,9 @@ export interface WelcomeCheckResult {
 
 /**
  * Polls Discord guild members via REST (requires SERVER MEMBERS INTENT) and
- * posts a warm welcome message in `#general` for any human who joined after
- * the saved baseline timestamp.
+ * posts a warm, human welcome message in `#general` for any human who joined
+ * after the saved baseline timestamp, cycling sequentially through all 10
+ * variations without repeating back-to-back.
  */
 export async function checkAndWelcomeNewMembers(
   env: Env,
@@ -145,7 +152,7 @@ export async function checkAndWelcomeNewMembers(
     return { ok: true, welcomed: 0 };
   }
 
-  const translationsChannelId = env.DISCORD_DEFAULT_CHANNEL_ID?.trim();
+  let nextVariant = await getWelcomeVariantIndex(env);
   let welcomed = 0;
   let maxHandledMs = baselineMs;
   let maxHandledIso = baselineIso;
@@ -161,13 +168,9 @@ export async function checkAndWelcomeNewMembers(
       continue;
     }
 
-    const variantIndex = Number.parseInt(userId.slice(-2), 10) || welcomed;
-    await postChannelMessage(
-      env,
-      generalChannelId,
-      buildMemberWelcomeMessage(userId, translationsChannelId, variantIndex),
-    );
+    await postChannelMessage(env, generalChannelId, buildMemberWelcomeMessage(userId, nextVariant));
     await markMemberWelcomed(env, userId);
+    nextVariant = (nextVariant + 1) % WELCOME_MESSAGE_COUNT;
     welcomed += 1;
 
     const joinedMs = Date.parse(member.joined_at);
@@ -177,6 +180,9 @@ export async function checkAndWelcomeNewMembers(
     }
   }
 
+  if (welcomed > 0) {
+    await setWelcomeVariantIndex(env, nextVariant);
+  }
   if (maxHandledMs > baselineMs) {
     await setWelcomeBaselineIso(env, maxHandledIso);
   }

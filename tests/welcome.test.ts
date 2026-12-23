@@ -2,10 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearMemoryCache,
   getWelcomeBaselineIso,
+  getWelcomeVariantIndex,
   getWelcomeWatcherStatus,
+  setWelcomeVariantIndex,
 } from "../src/catalog/store";
 import type { DiscordGuildMember, Env } from "../src/types";
-import { buildMemberWelcomeMessage, checkAndWelcomeNewMembers } from "../src/welcome";
+import {
+  buildMemberWelcomeMessage,
+  checkAndWelcomeNewMembers,
+  WELCOME_MESSAGE_COUNT,
+} from "../src/welcome";
 
 class MemoryKv {
   private readonly store = new Map<string, string>();
@@ -51,14 +57,26 @@ afterEach(() => {
 });
 
 describe("member welcome watcher (REST polling)", () => {
-  it("builds safe user-only mentions with translations channel link", () => {
-    const msg = buildMemberWelcomeMessage("1234567890", "1577768174143803463", 0);
-    expect(msg.content).toContain("<@1234567890>");
-    expect(msg.content).toContain("<#1577768174143803463>");
-    expect(msg.allowed_mentions).toEqual({ parse: [], users: ["1234567890"] });
+  it("provides 10 unique, human welcomes with zero channel links or translation pitches", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < WELCOME_MESSAGE_COUNT; i += 1) {
+      const msg = buildMemberWelcomeMessage("1234567890", i);
+      const text = msg.content ?? "";
+      expect(text).toContain("<@1234567890>");
+      expect(text).not.toContain("<#");
+      expect(text.toLowerCase()).not.toContain("translat");
+      expect(text).not.toContain("—");
+      expect(msg.allowed_mentions).toEqual({ parse: [], users: ["1234567890"] });
+      seen.add(text);
+    }
+    expect(seen.size).toBe(10);
+    // Wraps cleanly around index 10 -> 0
+    expect(buildMemberWelcomeMessage("1234567890", 10).content).toBe(
+      buildMemberWelcomeMessage("1234567890", 0).content,
+    );
   });
 
-  it("initializes baseline without spamming existing members, then welcomes only new humans once", async () => {
+  it("initializes baseline without spamming existing members, then cycles sequentially through variants", async () => {
     const env = makeEnv();
     const members: DiscordGuildMember[] = [
       { user: { id: "1001", username: "existing_user" }, joined_at: "2026-12-20T10:00:00Z" },
@@ -83,23 +101,28 @@ describe("member welcome watcher (REST polling)", () => {
     expect(await getWelcomeBaselineIso(env)).toBe("2026-12-23T12:00:00Z");
     expect((await getWelcomeWatcherStatus(env))?.ok).toBe(true);
 
-    // Add 1 new human and 1 new bot after baseline
+    // Start at variant 9 to also verify wrap 9 -> 0 -> 1
+    await setWelcomeVariantIndex(env, 9);
+
+    // Add 2 new humans and 1 new bot after baseline
     members.push(
       { user: { id: "2001", username: "new_bot", bot: true }, joined_at: "2026-12-23T12:00:30Z" },
       { user: { id: "2002", username: "youssef" }, joined_at: "2026-12-23T12:00:45Z" },
+      { user: { id: "2003", username: "darky" }, joined_at: "2026-12-23T12:00:55Z" },
     );
 
-    // Tick 2: welcomes ONLY the new human
+    // Tick 2: welcomes ONLY the 2 new humans with variants 9 and 0
     const second = await checkAndWelcomeNewMembers(env, "2026-12-23T12:01:00Z");
-    expect(second).toEqual({ ok: true, welcomed: 1 });
-    expect(postedBodies).toHaveLength(1);
-    expect(String(postedBodies[0]?.content)).toContain("<@2002>");
-    expect(postedBodies[0]?.allowed_mentions).toEqual({ parse: [], users: ["2002"] });
+    expect(second).toEqual({ ok: true, welcomed: 2 });
+    expect(postedBodies).toHaveLength(2);
+    expect(postedBodies[0]?.content).toBe(buildMemberWelcomeMessage("2002", 9).content);
+    expect(postedBodies[1]?.content).toBe(buildMemberWelcomeMessage("2003", 0).content);
+    expect(await getWelcomeVariantIndex(env)).toBe(1);
 
-    // Tick 3: same member is NOT welcomed again
+    // Tick 3: same members are NOT welcomed again
     const third = await checkAndWelcomeNewMembers(env, "2026-12-23T12:02:00Z");
     expect(third).toEqual({ ok: true, welcomed: 0 });
-    expect(postedBodies).toHaveLength(1);
+    expect(postedBodies).toHaveLength(2);
   });
 
   it("records error status cleanly when Discord returns 403 (missing SERVER MEMBERS INTENT)", async () => {

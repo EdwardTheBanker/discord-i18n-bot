@@ -92,6 +92,7 @@ const TRANSLATOR_STATS_KEY = "translator_stats";
 const SHOUTOUT_QUEUE_KEY = "general_shoutout_queue";
 const WELCOME_BASELINE_KEY = "welcome_baseline_iso";
 const WELCOME_WATCHER_STATUS_KEY = "welcome_watcher_status";
+const WELCOME_VARIANT_INDEX_KEY = "welcome_variant_index";
 
 function welcomedMemberKey(userId: string): string {
   return `welcomed_member:${userId}`;
@@ -298,6 +299,16 @@ export async function setWelcomeWatcherStatus(
   status: WelcomeWatcherStatus,
 ): Promise<void> {
   await env.I18N_KV.put(WELCOME_WATCHER_STATUS_KEY, JSON.stringify(status));
+}
+
+export async function getWelcomeVariantIndex(env: Env): Promise<number> {
+  const raw = await env.I18N_KV.get(WELCOME_VARIANT_INDEX_KEY);
+  const parsed = Number.parseInt(raw ?? "", 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+export async function setWelcomeVariantIndex(env: Env, index: number): Promise<void> {
+  await env.I18N_KV.put(WELCOME_VARIANT_INDEX_KEY, String(Math.max(0, index)));
 }
 
 export async function getTranslatorStats(env: Env): Promise<TranslatorStatsMap> {
